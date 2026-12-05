@@ -1,0 +1,19 @@
+{
+  "id": "template_cli_connector",
+  "name": "Exemplo Conector Externo (CLI / JSON-RPC)",
+  "version": "1.0.0",
+  "description": "Template de plugin agnóstico de linguagem: executa qualquer script/binário (Python, Node, Go, Rust) via stdin/stdout JSON.",
+  "author": "KomaHub SDK",
+  "languages": ["pt-BR", "multi"],
+  "command": ["{python}", "_template_cli_worker.py"],
+  "timeout_seconds": 30,
+  "config_schema": [
+    {
+      "key": "root_dir",
+      "label": "Diretório de exemplo",
+      "type": "text",
+      "default": "",
+      "placeholder": "Qualquer parâmetro salvo na UI chega em payload['config']"
+    }
+  ]
+}

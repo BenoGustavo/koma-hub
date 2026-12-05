@@ -1,0 +1,1233 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="sumi" data-accent="vermilion" data-density="comfortable">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KomaHub — Ink &amp; Studio Manga Hub</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg" />
+  <link rel="stylesheet" href="/static/design-system.css" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="/static/logo.svg" alt="KomaHub" class="brand-logo" />
+        <div style="min-width:0;">
+          <div class="brand-name"><span id="brand-display-name" class="truncate">KomaHub</span> <span class="ver-tag">1.1</span></div>
+          <div class="brand-sub">Ink &amp; Studio Manga Hub</div>
+        </div>
+      </div>
+
+      <button type="button" class="cmdk-trigger" id="btn-open-cmdk" title="Abrir busca rápida e comandos">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <span>Ir para...</span>
+        <kbd>Ctrl+K</kbd>
+      </button>
+
+      <div class="nav-section-label">Acervo</div>
+      <nav class="nav">
+        <button class="nav-item active" data-view="library">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          <span>Biblioteca</span>
+          <span class="nav-badge" id="nav-series-count">0</span>
+        </button>
+        <button class="nav-item" data-view="converter">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1M5.6 18.4l2.1-2.1m8.6-8.6 2.1-2.1"/><circle cx="12" cy="12" r="4"/></svg>
+          <span>Estúdio E-Ink</span>
+          <span class="nav-badge" id="nav-exports-count">0</span>
+        </button>
+        <button class="nav-item" data-view="lists">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+          <span>Listas &amp; Stats</span>
+        </button>
+      </nav>
+
+      <div class="nav-section-label">Conectar</div>
+      <nav class="nav">
+        <button class="nav-item" data-view="explore">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+          <span>Explorar &amp; Fontes</span>
+          <span class="nav-badge" id="nav-plugins-count">0</span>
+        </button>
+        <button class="nav-item" data-view="koreader">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2.5"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
+          <span>KOReader &amp; Sync</span>
+        </button>
+      </nav>
+
+      <div class="nav-section-label">Sistema</div>
+      <nav class="nav">
+        <button class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span>Configurações</span>
+        </button>
+      </nav>
+
+      <div id="sidebar-active-jobs" class="sidebar-jobs hidden">
+        <div class="row-between small">
+          <strong class="accent-text">Fila ativa</strong>
+          <span id="sidebar-job-pct" class="tabular">0%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="sidebar-job-bar" style="width:0%"></div></div>
+        <div class="small muted truncate" id="sidebar-job-msg"></div>
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="profile-bar">
+          <select id="profile-select" class="input input-compact" title="Perfil local ativo"></select>
+          <button class="btn btn-secondary btn-icon" id="btn-add-profile" title="Criar novo perfil local">+</button>
+          <button class="btn btn-secondary btn-icon" id="btn-quick-theme" title="Alternar tema (Sumi / Washi / E-Ink)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </button>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="status-pill">
+            <span class="status-left"><span class="dot"></span><span>OPDS-PSE + kosync</span></span>
+            <span class="subtle small" id="sidebar-theme-label">Sumi</span>
+          </div>
+          <div class="mini-url" id="sidebar-opds-url">Carregando...</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN WORKSPACE -->
+    <main class="main">
+      <!-- ==================== VIEW 1: LIBRARY ==================== -->
+      <section class="view active" id="view-library">
+        <header class="view-header">
+          <div>
+            <h1>Biblioteca</h1>
+            <p>Seu acervo local pronto para ler na Web, no KOReader ou converter para E-Ink.</p>
+          </div>
+          <div class="header-actions">
+            <input type="search" id="library-search" class="input" placeholder="Buscar séries..." />
+            <button class="btn btn-secondary" id="btn-toggle-filters">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+              <span>Filtros</span>
+              <span class="tag tag-accent hidden" id="active-filter-badge">0</span>
+            </button>
+            <button class="btn btn-ghost" id="btn-scan-watch" title="Importar arquivos novos da pasta Watch sem duplicar">Watch</button>
+            <button class="btn btn-primary" id="btn-open-import">+ Importar</button>
+          </div>
+        </header>
+
+        <!-- DASHBOARD METRICS & CONTINUE READING -->
+        <div id="dashboard-strip">
+          <div id="dashboard-stats-grid" class="stats-grid mb-16">
+            <div class="stat-card">
+              <div class="stat-label">Séries</div>
+              <div class="stat-value" id="stat-series">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Capítulos</div>
+              <div class="stat-value" id="stat-chapters">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Páginas</div>
+              <div class="stat-value" id="stat-pages">0</div>
+            </div>
+            <div class="stat-card stat-highlight">
+              <div class="stat-label">Economia E-Ink</div>
+              <div class="stat-value" id="stat-saved">0 MB</div>
+            </div>
+          </div>
+
+          <div id="continue-reading-wrap" class="card mb-16 hidden">
+            <div class="card-header">
+              <h3>Continuar Lendo</h3>
+              <span class="small muted">Leitor Web + KOReader Sync</span>
+            </div>
+            <div id="continue-reading-list" class="continue-row"></div>
+          </div>
+        </div>
+
+        <!-- COLLAPSIBLE FILTERS DRAWER -->
+        <div id="library-filters-bar" class="filters-bar mb-16 hidden">
+          <div class="filter-row">
+            <span class="filter-label">Bibliotecas</span>
+            <div id="libraries-pills" class="chip-row"></div>
+            <button class="btn btn-ghost btn-xs" id="btn-new-library">+ Biblioteca</button>
+          </div>
+          <div class="filter-row">
+            <span class="filter-label">Categorias</span>
+            <div id="categories-pills" class="chip-row"></div>
+            <button class="btn btn-ghost btn-xs" id="btn-new-category">+ Categoria</button>
+          </div>
+          <div class="filter-row">
+            <span class="filter-label">Refinar</span>
+            <div class="btn-group">
+              <select id="filter-read-status" class="input input-compact">
+                <option value="all">Leitura: Todos</option>
+                <option value="unread">Não lidos</option>
+                <option value="reading">Lendo</option>
+                <option value="completed">Concluídos</option>
+              </select>
+              <select id="filter-series-status" class="input input-compact">
+                <option value="">Status: Todos</option>
+                <option value="ongoing">Em andamento</option>
+                <option value="completed">Finalizado</option>
+                <option value="hiatus">Hiato</option>
+                <option value="unknown">Desconhecido</option>
+              </select>
+              <select id="filter-sort" class="input input-compact">
+                <option value="updated_desc">Ordenar: Recentes</option>
+                <option value="title_asc">Título A–Z</option>
+                <option value="title_desc">Título Z–A</option>
+                <option value="chapters_desc">Mais capítulos</option>
+                <option value="created_desc">Adicionados por último</option>
+              </select>
+              <button class="btn btn-ghost btn-xs" id="btn-clear-filters">Limpar filtros</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="library-grid" class="series-grid"></div>
+
+        <!-- GUIDED ONBOARDING EMPTY STATE -->
+        <div id="library-empty" class="empty-state hidden">
+          <h3>Bem-vindo ao KomaHub</h3>
+          <p class="muted">Escolha como prefere começar sua biblioteca local de mangás e quadrinhos.</p>
+          <div class="onboarding-cards">
+            <div class="onboarding-card" id="btn-empty-import">
+              <strong>1. Importar arquivos do PC</strong>
+              <span>Arraste .cbz, .cb7, .cbr, .epub, .pdf ou aponte para uma pasta local.</span>
+            </div>
+            <div class="onboarding-card" data-jump="explore">
+              <strong>2. Conectar Komga / OPDS / Fontes</strong>
+              <span>Importe direto de servidores locais, catálogos OPDS ou conectores abertos.</span>
+            </div>
+            <div class="onboarding-card" data-jump="koreader">
+              <strong>3. Parear KOReader / Kobo / Kindle</strong>
+              <span>Escaneie o QR Code OPDS e converta capítulos otimizados para E-Ink.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- SERIES DETAIL PANEL -->
+        <div id="series-detail" class="hidden">
+          <div class="detail-topbar">
+            <button class="btn btn-ghost btn-sm" id="btn-back-library">&larr; Biblioteca</button>
+            <div class="detail-actions">
+              <button class="btn btn-secondary btn-sm" id="btn-detail-edit">Editar</button>
+              <button class="btn btn-secondary btn-sm" id="btn-detail-toggle-read">Marcar Lida</button>
+              <button class="btn btn-secondary btn-sm" id="btn-detail-add-list">+ Lista</button>
+              <button class="btn btn-secondary btn-sm" id="btn-detail-health">Auditar</button>
+              <button class="btn btn-secondary btn-sm" id="btn-detail-anilist">AniList</button>
+              <button class="btn btn-primary btn-sm" id="btn-detail-convert">Estúdio E-Ink</button>
+              <button class="btn btn-danger btn-sm" id="btn-detail-delete">Excluir</button>
+            </div>
+          </div>
+
+          <div class="detail-hero">
+            <div class="detail-cover-wrap" id="detail-cover"></div>
+            <div class="detail-meta">
+              <h2 id="detail-title"></h2>
+              <div class="meta-line" id="detail-submeta"></div>
+              <div class="tags-row mb-8" id="detail-categories"></div>
+              <div class="tags-row" id="detail-tags"></div>
+              <p class="detail-desc" id="detail-desc"></p>
+            </div>
+          </div>
+
+          <div id="series-health-panel" class="card mb-16 hidden">
+            <div class="card-header">
+              <div class="row-between">
+                <h3>Auditor de Saúde da Coleção</h3>
+                <span class="health-score" id="health-score-badge">100/100</span>
+              </div>
+              <button class="btn btn-ghost btn-xs" id="btn-close-health">Fechar</button>
+            </div>
+            <div id="health-summary-stats" class="stat-pills mb-12"></div>
+            <div id="health-issues-list" class="list-stack"></div>
+          </div>
+
+          <div class="detail-columns">
+            <div class="card">
+              <div class="card-header">
+                <h3>Capítulos (<span id="detail-ch-count">0</span>)</h3>
+                <button class="btn btn-ghost btn-xs" id="btn-detail-add-chapter">+ Capítulo</button>
+              </div>
+              <div id="detail-chapters-list" class="list-stack"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>Exportações Prontas (<span id="detail-exp-count">0</span>)</h3>
+              </div>
+              <div id="detail-exports-list" class="list-stack"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 2: E-INK CONVERTER STUDIO ==================== -->
+      <section class="view" id="view-converter">
+        <header class="view-header">
+          <div>
+            <h1>Estúdio E-Ink &amp; Volumes</h1>
+            <p>Escolha o dispositivo, visualize o Antes/Depois ao vivo e gere CBZ, KEPUB, EPUB ou PDF otimizados.</p>
+          </div>
+        </header>
+
+        <div id="jobs-card" class="card mb-16 hidden">
+          <div class="card-header">
+            <h3>Fila em Segundo Plano</h3>
+            <button class="btn btn-ghost btn-xs" id="btn-refresh-jobs">Atualizar</button>
+          </div>
+          <div id="jobs-list" class="list-stack"></div>
+        </div>
+
+        <div class="converter-grid">
+          <!-- LEFT: SOURCE & PREVIEW -->
+          <div class="card">
+            <h3>1. Série &amp; Capítulos</h3>
+            <div class="form-group">
+              <label for="conv-series-select">Série</label>
+              <select id="conv-series-select" class="input"></select>
+            </div>
+
+            <div class="subtabs mb-12" style="width:100%;">
+              <button class="subtab active grow-1" data-conv-mode="single">Volume Único</button>
+              <button class="subtab grow-1" data-conv-mode="batch">Lote de Volumes</button>
+            </div>
+
+            <div id="conv-pane-single">
+              <div class="row-between">
+                <label class="small muted">Capítulos incluídos</label>
+                <div class="btn-group">
+                  <button class="btn btn-ghost btn-xs" id="btn-conv-select-all">Todos</button>
+                  <button class="btn btn-ghost btn-xs" id="btn-conv-select-none">Limpar</button>
+                </div>
+              </div>
+              <div id="conv-chapters-box" class="chapter-picker"></div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="conv-volume">Volume (opcional)</label>
+                  <input type="text" id="conv-volume" class="input" placeholder="Ex: 01" />
+                </div>
+                <div class="form-group">
+                  <label for="conv-title">Nome do arquivo (opcional)</label>
+                  <input type="text" id="conv-title" class="input" placeholder="Ex: Obra - Vol. 01" />
+                </div>
+              </div>
+            </div>
+
+            <div id="conv-pane-batch" class="hidden">
+              <p class="small muted">Agrupa toda a série em volumes automaticamente na fila em segundo plano.</p>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="batch-per-vol">Capítulos por Volume</label>
+                  <input type="number" id="batch-per-vol" class="input" min="1" max="50" value="4" />
+                </div>
+                <div class="form-group">
+                  <label for="batch-start-vol">Volume Inicial</label>
+                  <input type="number" id="batch-start-vol" class="input" min="1" value="1" />
+                </div>
+              </div>
+              <label class="toggle mb-12">
+                <input type="checkbox" id="batch-use-existing" />
+                <span>Agrupar pelo campo Volume já salvo nos capítulos</span>
+              </label>
+              <button class="btn btn-secondary btn-sm btn-block" id="btn-preview-batch">Visualizar Divisão</button>
+              <div id="batch-plan-preview" class="chapter-picker mt-12"></div>
+            </div>
+
+            <div class="subpanel">
+              <div class="row-between mb-8">
+                <h4>Preview Antes / Depois</h4>
+                <button class="btn btn-secondary btn-xs" id="btn-run-preview">Gerar Preview</button>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="prev-chapter-select">Capítulo</label>
+                  <select id="prev-chapter-select" class="input"></select>
+                </div>
+                <div class="form-group" style="max-width:96px;">
+                  <label for="prev-page-idx">Página</label>
+                  <input type="number" id="prev-page-idx" class="input" min="1" value="1" />
+                </div>
+              </div>
+              <div id="preview-metrics" class="small muted mb-8"></div>
+              <div id="preview-compare" class="compare-grid hidden">
+                <div class="compare-pane">
+                  <div class="compare-label">ANTES</div>
+                  <img id="prev-img-before" alt="Antes" />
+                  <div class="small muted" id="prev-meta-before"></div>
+                </div>
+                <div class="compare-pane">
+                  <div class="compare-label accent-text">DEPOIS (E-INK)</div>
+                  <img id="prev-img-after" alt="Depois" />
+                  <div class="small muted" id="prev-meta-after"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT: PRESETS & COLLAPSIBLE ADVANCED ENGINE -->
+          <div class="card">
+            <div class="row-between mb-12">
+              <h3 style="margin:0;">2. Dispositivo &amp; Saída</h3>
+              <button class="btn btn-ghost btn-xs" id="btn-save-custom-preset">+ Salvar Preset</button>
+            </div>
+            <div id="preset-cards" class="preset-grid"></div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="conv-format">Formato de Saída</label>
+                <select id="conv-format" class="input">
+                  <option value="cbz">CBZ (+ ComicInfo.xml — KOReader)</option>
+                  <option value="kepub">KEPUB (.kepub.epub — Kobo Nickel)</option>
+                  <option value="epub">EPUB 3 RTL (Send to Kindle)</option>
+                  <option value="pdf">PDF (Tablets / Universal)</option>
+                  <option value="images_zip">ZIP de Imagens</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="conv-direction">Direção de Leitura</label>
+                <select id="conv-direction" class="input">
+                  <option value="rtl">Mangá (Direita &rarr; Esquerda)</option>
+                  <option value="ltr">Ocidental (Esquerda &rarr; Direita)</option>
+                </select>
+              </div>
+            </div>
+
+            <details class="advanced-drawer" id="conv-advanced-drawer">
+              <summary>Ajustes Avançados do Motor E-Ink (filtros, resolução, auto-split)</summary>
+              <div class="advanced-drawer-body">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="conv-encoding">Codificação</label>
+                    <select id="conv-encoding" class="input">
+                      <option value="webp">WebP (compacto)</option>
+                      <option value="png">PNG (sem perdas / 4-bit)</option>
+                      <option value="jpeg">JPEG (universal)</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="conv-spread">Páginas Duplas</label>
+                    <select id="conv-spread" class="input">
+                      <option value="keep">Manter inteira</option>
+                      <option value="split_rtl">Dividir RTL</option>
+                      <option value="split_ltr">Dividir LTR</option>
+                      <option value="rotate">Rotacionar 90°</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="toggles-grid">
+                  <label class="toggle"><input type="checkbox" id="conv-autocrop" checked /><span>Corte de margens brancas</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-cropblack" checked /><span>Remover bordas pretas</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-grayscale" checked /><span>Escala de cinza E-Ink</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-smartcolor" /><span>Smart Color (Kaleido 3)</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-autolevels" checked /><span>Auto-Levels (pretos puros)</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-antimoire" checked /><span>Anti-Moiré / Descreen</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-eink4bit" /><span>Quantização 4-bit (16 tons)</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-dither" /><span>Dithering Floyd-Steinberg</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-webtoon" checked /><span>Fatiador de Webtoon</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-removeblank" /><span>Remover páginas em branco</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-panelsplit" /><span>Quadro-a-Quadro (6")</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-comicinfo" checked /><span>Embutir ComicInfo.xml</span></label>
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="conv-contrast">Contraste (<span id="lbl-contrast">1.06</span>)</label>
+                    <input type="range" id="conv-contrast" min="0.7" max="1.8" step="0.02" value="1.06" />
+                  </div>
+                  <div class="form-group">
+                    <label for="conv-gamma">Gamma (<span id="lbl-gamma">1.04</span>)</label>
+                    <input type="range" id="conv-gamma" min="0.6" max="1.8" step="0.02" value="1.04" />
+                  </div>
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="conv-width">Largura (px)</label>
+                    <input type="number" id="conv-width" class="input" placeholder="1264" />
+                  </div>
+                  <div class="form-group">
+                    <label for="conv-height">Altura (px)</label>
+                    <input type="number" id="conv-height" class="input" placeholder="1680" />
+                  </div>
+                  <div class="form-group">
+                    <label for="conv-quality">Qualidade</label>
+                    <input type="number" id="conv-quality" class="input" min="10" max="100" value="88" />
+                  </div>
+                  <div class="form-group">
+                    <label for="conv-maxmb">Auto-Split (MB)</label>
+                    <input type="number" id="conv-maxmb" class="input" step="10" placeholder="180" />
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <button class="btn btn-primary btn-block" id="btn-run-convert">Iniciar Conversão na Fila</button>
+            <div id="conv-status" class="inline-status"></div>
+          </div>
+        </div>
+
+        <div class="card mt-20">
+          <div class="card-header">
+            <h3>Arquivos Gerados (OPDS + Download + USB)</h3>
+          </div>
+          <div id="all-exports-list" class="list-stack"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 3: LISTS, UPDATES & STATS ==================== -->
+      <section class="view" id="view-lists">
+        <header class="view-header">
+          <div>
+            <h1>Listas, Atualizações &amp; Estatísticas</h1>
+            <p>Organize sagas ordenadas, acompanhe novos capítulos e veja o histórico de leitura do perfil ativo.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-refresh-lists-view">Atualizar</button>
+            <a class="btn btn-primary" href="/api/backup/export" id="btn-export-backup">Backup (.zip)</a>
+          </div>
+        </header>
+
+        <div class="subtabs" data-subtab-group="lists">
+          <button class="subtab active" data-subtab="lists-reading">Listas de Leitura</button>
+          <button class="subtab" data-subtab="lists-updates">Atualizações Recentes</button>
+          <button class="subtab" data-subtab="lists-stats">Estatísticas &amp; Histórico</button>
+        </div>
+
+        <div class="subpane active" id="pane-lists-reading">
+          <div class="card">
+            <div class="card-header">
+              <h3>Listas de Leitura Ordenadas</h3>
+              <a href="/opds/reading-lists" target="_blank" class="btn btn-ghost btn-xs">Feed OPDS</a>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><input type="text" id="rl-name" class="input" placeholder="Nome da lista (ex: Ordem Cronológica)" /></div>
+              <div class="form-group"><input type="text" id="rl-desc" class="input" placeholder="Descrição (opcional)" /></div>
+              <div class="form-group" style="flex:0 0 auto;"><button class="btn btn-primary" id="btn-create-rl">+ Criar Lista</button></div>
+            </div>
+            <div id="reading-lists-container" class="list-stack"></div>
+          </div>
+        </div>
+
+        <div class="subpane" id="pane-lists-updates">
+          <div class="card">
+            <div class="card-header">
+              <h3>Linha do Tempo de Novos Capítulos</h3>
+              <span class="small muted">Ordenados do mais recente</span>
+            </div>
+            <div id="recent-updates-list" class="list-stack"></div>
+          </div>
+        </div>
+
+        <div class="subpane" id="pane-lists-stats">
+          <div class="card">
+            <div class="card-header">
+              <h3>Estatísticas do Perfil (<span id="stats-profile-label">Principal</span>)</h3>
+            </div>
+            <div class="stats-grid mb-16">
+              <div class="stat-card"><div class="stat-label">Páginas Lidas</div><div class="stat-value" id="st-pages-read">0</div></div>
+              <div class="stat-card"><div class="stat-label">Dias Ativos</div><div class="stat-value" id="st-active-days">0</div></div>
+              <div class="stat-card"><div class="stat-label">Capítulos Concluídos</div><div class="stat-value" id="st-completed-ch">0</div></div>
+              <div class="stat-card stat-highlight"><div class="stat-label">Séries Concluídas</div><div class="stat-value" id="st-completed-series">0</div></div>
+            </div>
+            <h4 class="mb-8">Últimos 14 Dias (páginas/dia)</h4>
+            <div id="stats-daily-chart" class="bar-chart mb-16"></div>
+            <h4 class="mb-8">Histórico Recente</h4>
+            <div id="stats-history-list" class="list-stack"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 4: EXPLORE & SOURCES ==================== -->
+      <section class="view" id="view-explore">
+        <header class="view-header">
+          <div>
+            <h1>Explorar &amp; Fontes</h1>
+            <p>Conecte servidores locais (Komga, Kavita, Stump, Suwayomi), catálogos OPDS e plugins desacoplados.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-reload-plugins">Recarregar</button>
+            <button class="btn btn-primary" id="btn-check-all-watches">Checar Atualizações</button>
+          </div>
+        </header>
+
+        <div class="subtabs" data-subtab-group="explore">
+          <button class="subtab active" data-subtab="explore-connectors">Conectores</button>
+          <button class="subtab" data-subtab="explore-opds">Catálogos OPDS</button>
+          <button class="subtab" data-subtab="explore-monitor">Monitor de Séries</button>
+          <button class="subtab" data-subtab="explore-repos">Repositórios &amp; SDK</button>
+        </div>
+
+        <!-- SUB-PANE 1: CONNECTORS -->
+        <div class="subpane active" id="pane-explore-connectors">
+          <div class="card">
+            <div class="row-between">
+              <div><strong>Conectores Carregados</strong> <span class="small muted">(pasta <code id="plugins-dir-path">plugins/</code>)</span></div>
+            </div>
+            <div id="plugin-errors" class="alert-box hidden"></div>
+            <div id="connectors-list" class="connector-cards"></div>
+          </div>
+
+          <div id="connector-workspace" class="card mt-16 hidden">
+            <div class="card-header">
+              <h3 id="active-connector-name">Conector</h3>
+              <div class="header-actions">
+                <input type="search" id="connector-search-input" class="input" placeholder="Pesquisar obras neste conector..." />
+                <button class="btn btn-primary" id="btn-connector-search">Buscar</button>
+              </div>
+            </div>
+            <div id="connector-results" class="opds-grid"></div>
+            <div id="connector-chapters-panel" class="subpanel hidden">
+              <div class="row-between mb-8">
+                <h4 id="connector-work-title">Capítulos</h4>
+                <div class="btn-group">
+                  <button class="btn btn-ghost btn-xs" id="btn-conn-ch-all">Marcar Todos</button>
+                  <button class="btn btn-secondary btn-sm" id="btn-conn-watch">Monitorar Série</button>
+                  <button class="btn btn-primary btn-sm" id="btn-conn-import">Importar na Fila</button>
+                </div>
+              </div>
+              <div id="connector-chapters-list" class="chapter-picker"></div>
+              <div id="connector-import-status" class="inline-status"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUB-PANE 2: OPDS CLIENT -->
+        <div class="subpane" id="pane-explore-opds">
+          <div class="card">
+            <h3>Conectar Catálogo OPDS (1.2 ou 2.0)</h3>
+            <div class="chip-row mb-12">
+              <span class="small muted">Atalhos:</span>
+              <button type="button" class="btn btn-ghost btn-xs" data-opds-tpl="Komga Local|http://127.0.0.1:25600/opds/v1.2/catalog">Komga</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-opds-tpl="Suwayomi Local|http://127.0.0.1:4567/api/opds/v1.2">Suwayomi</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-opds-tpl="Kavita Local|http://127.0.0.1:5000/api/opds/SUA_API_KEY">Kavita</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-opds-tpl="Stump Local|http://127.0.0.1:10801/opds/v2.0/catalog">Stump (v2.0)</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-opds-tpl="Calibre-Web|http://127.0.0.1:8083/opds">Calibre-Web</button>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="opds-name">Nome</label>
+                <input type="text" id="opds-name" class="input" placeholder="Ex: Meu Komga" />
+              </div>
+              <div class="form-group grow-2">
+                <label for="opds-url">URL do Catálogo</label>
+                <input type="url" id="opds-url" class="input" placeholder="http://127.0.0.1:25600/opds/v1.2/catalog" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label for="opds-user">Usuário (opcional)</label><input type="text" id="opds-user" class="input" /></div>
+              <div class="form-group"><label for="opds-pass">Senha (opcional)</label><input type="password" id="opds-pass" class="input" /></div>
+              <div class="form-group align-end">
+                <button class="btn btn-primary" id="btn-save-opds">Salvar</button>
+                <button class="btn btn-secondary" id="btn-quick-browse-opds">Abrir</button>
+              </div>
+            </div>
+            <div id="saved-opds-list" class="chip-row"></div>
+          </div>
+
+          <div id="opds-browser" class="card mt-16 hidden">
+            <div class="card-header">
+              <div>
+                <h3 id="opds-browse-title">Catálogo</h3>
+                <div class="muted small" id="opds-browse-url"></div>
+              </div>
+              <div class="btn-group">
+                <button class="btn btn-ghost btn-sm" id="btn-opds-back">&larr; Voltar</button>
+                <button class="btn btn-ghost btn-sm hidden" id="btn-opds-next">Próxima &rarr;</button>
+              </div>
+            </div>
+            <div id="opds-entries" class="opds-grid"></div>
+          </div>
+        </div>
+
+        <!-- SUB-PANE 3: MONITOR -->
+        <div class="subpane" id="pane-explore-monitor">
+          <div class="card">
+            <div class="card-header">
+              <h3>Séries Monitoradas</h3>
+              <button class="btn btn-ghost btn-xs" data-jump-setting="cfg-automation">Configurar Agendamento Global &rarr;</button>
+            </div>
+            <div id="watches-list" class="list-stack"></div>
+          </div>
+        </div>
+
+        <!-- SUB-PANE 4: REPOS & SDK -->
+        <div class="subpane" id="pane-explore-repos">
+          <div class="card">
+            <h3>Repositórios de Plugins (<code>index.json</code>)</h3>
+            <p class="small muted mb-12">Adicione qualquer URL ou caminho local de um manifesto <code>index.json</code> compatível com o SDK KomaHub (verificação SHA-256 opcional).</p>
+            <div class="form-row">
+              <div class="form-group"><label for="repo-name">Nome</label><input type="text" id="repo-name" class="input" placeholder="Ex: Meus Plugins" /></div>
+              <div class="form-group grow-2"><label for="repo-url">URL ou caminho do index.json</label><input type="text" id="repo-url" class="input" placeholder="https://.../index.json ou C:\repos\index.json" /></div>
+              <div class="form-group align-end"><button class="btn btn-primary" id="btn-add-repo">Adicionar</button></div>
+            </div>
+            <div id="plugin-repos-list" class="chip-row"></div>
+            <div id="plugin-repo-catalog" class="subpanel hidden">
+              <div class="row-between mb-8">
+                <h4 id="repo-catalog-title">Catálogo</h4>
+                <span class="small muted" id="repo-catalog-desc"></span>
+              </div>
+              <div id="repo-catalog-items" class="connector-cards"></div>
+            </div>
+          </div>
+
+          <div class="card mt-16">
+            <h3>SDK de Plugins (Python &amp; CLI JSON-RPC)</h3>
+            <p class="small muted mb-12">Coloque arquivos <code>*.py</code> ou <code>*.plugin.json</code> na pasta <code>plugins/</code> para estender o KomaHub em qualquer linguagem.</p>
+            <pre class="code-box"># 1) Python (plugins/meu_conector.py)
+from komahub.connectors.base import BaseConnector, PluginManifest, PluginConfigField
+class MeuConector(BaseConnector):
+    manifest = PluginManifest(id="meu_id", name="Meu Conector", config_schema=[PluginConfigField(key="url", label="URL")])
+
+# 2) Qualquer linguagem via CLI/JSON-RPC (plugins/meu_cli.plugin.json)
+{"id":"meu_cli","name":"Conector CLI","command":["node","worker.js"],"config_schema":[]}
+# stdin: {"action":"search|list_chapters|fetch_chapter","config":{...}} -> stdout: JSON</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 5: KOREADER & SYNC ==================== -->
+      <section class="view" id="view-koreader">
+        <header class="view-header">
+          <div>
+            <h1>KOReader, OPDS-PSE &amp; Sync</h1>
+            <p>Conecte seu e-reader no Wi-Fi em segundos, baixe capítulos já otimizados sob demanda e sincronize páginas.</p>
+          </div>
+          <div class="header-actions">
+            <a href="/api/koreader/profile.lua" class="btn btn-primary">Baixar Perfil Mangá (.lua)</a>
+            <button class="btn btn-secondary" data-jump-setting="cfg-automation">Watch Folder &amp; USB &rarr;</button>
+          </div>
+        </header>
+
+        <div class="koreader-grid">
+          <div class="card">
+            <h3>1. Catálogo OPDS Principal + QR Code</h3>
+            <div class="copy-box">
+              <code id="kr-opds-url">http://...</code>
+              <button class="btn btn-primary btn-xs" id="btn-copy-opds">Copiar</button>
+            </div>
+            <div class="qr-container" id="kr-qr-box"></div>
+            <div class="quick-links">
+              <a href="/opds" target="_blank" class="btn btn-ghost btn-xs">XML /opds</a>
+              <a href="/opds/categories" target="_blank" class="btn btn-ghost btn-xs">Categorias</a>
+              <a href="/opds/reading-lists" target="_blank" class="btn btn-ghost btn-xs">Listas</a>
+              <a href="/opds/presets" target="_blank" class="btn btn-ghost btn-xs">Presets</a>
+              <a href="/docs" target="_blank" class="btn btn-ghost btn-xs">Swagger API</a>
+            </div>
+            <p class="small muted mt-12"><strong>OPDS-PSE 1.1 Streaming ativo:</strong> apps compatíveis podem ler página a página sem baixar o arquivo inteiro.</p>
+          </div>
+
+          <div class="card">
+            <h3>2. OPDS Dinâmico Sob Demanda</h3>
+            <p class="small muted mb-12">Cadastre a URL do seu aparelho no KOReader/Kobo: capítulos são convertidos sob demanda com cache em disco.</p>
+            <div id="dynamic-opds-list" class="list-stack"></div>
+          </div>
+        </div>
+
+        <div class="card mt-16">
+          <h3>3. Servidor de Progresso KOReader (<code>kosync</code>)</h3>
+          <p class="small muted">No KOReader: <strong>Ferramentas &rarr; Sincronização de progresso &rarr; Servidor personalizado</strong>:</p>
+          <div class="copy-box">
+            <code id="kr-kosync-url">http://...</code>
+            <button class="btn btn-secondary btn-xs" id="btn-copy-kosync">Copiar</button>
+          </div>
+          <h4 class="mt-12 mb-8">Atividade Recente de Sincronização</h4>
+          <div id="kosync-activity-list" class="list-stack"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 6: SETTINGS (NEW IN v1.1) ==================== -->
+      <section class="view" id="view-settings">
+        <header class="view-header">
+          <div>
+            <h1>Configurações</h1>
+            <p>Personalize tema, cores, padrões do Leitor Web, Estúdio E-Ink, automações e backups.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-ghost" id="btn-reset-settings">Restaurar Padrões</button>
+            <button class="btn btn-primary" id="btn-save-settings">Salvar Configurações</button>
+          </div>
+        </header>
+
+        <div class="subtabs" data-subtab-group="settings">
+          <button class="subtab active" data-subtab="cfg-appearance">Aparência</button>
+          <button class="subtab" data-subtab="cfg-reader">Leitor Web</button>
+          <button class="subtab" data-subtab="cfg-converter">Estúdio E-Ink</button>
+          <button class="subtab" data-subtab="cfg-automation">Automação &amp; USB</button>
+          <button class="subtab" data-subtab="cfg-system">Coleção &amp; Sistema</button>
+        </div>
+
+        <!-- SETTINGS 1: APPEARANCE -->
+        <div class="subpane active" id="pane-cfg-appearance">
+          <div class="settings-grid">
+            <div class="card">
+              <h3>Tema Visual</h3>
+              <div class="theme-cards">
+                <button type="button" class="theme-swatch-card" data-pick-theme="sumi">
+                  <div class="theme-preview tp-sumi"><span></span><span></span></div>
+                  <div class="theme-swatch-title">Sumi Dark</div>
+                  <div class="theme-swatch-sub">Carbono escuro</div>
+                </button>
+                <button type="button" class="theme-swatch-card" data-pick-theme="washi">
+                  <div class="theme-preview tp-washi"><span></span><span></span></div>
+                  <div class="theme-swatch-title">Washi Daylight</div>
+                  <div class="theme-swatch-sub">Papel claro suave</div>
+                </button>
+                <button type="button" class="theme-swatch-card" data-pick-theme="eink">
+                  <div class="theme-preview tp-eink"><span></span><span></span></div>
+                  <div class="theme-swatch-title">E-Ink Paper</div>
+                  <div class="theme-swatch-sub">P&amp;B alto contraste</div>
+                </button>
+              </div>
+
+              <h3 class="mt-16">Cor de Destaque</h3>
+              <div class="accent-swatches">
+                <button type="button" class="accent-btn" data-pick-accent="vermilion"><span class="accent-dot" style="background:#f97316"></span>Vermilion</button>
+                <button type="button" class="accent-btn" data-pick-accent="indigo"><span class="accent-dot" style="background:#6366f1"></span>Indigo</button>
+                <button type="button" class="accent-btn" data-pick-accent="emerald"><span class="accent-dot" style="background:#10b981"></span>Emerald</button>
+                <button type="button" class="accent-btn" data-pick-accent="sakura"><span class="accent-dot" style="background:#ec4899"></span>Sakura</button>
+                <button type="button" class="accent-btn" data-pick-accent="mono"><span class="accent-dot" style="background:#a1a1aa"></span>Mono</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>Layout &amp; Identidade</h3>
+              <div class="form-group">
+                <label for="set-server-name">Nome exibido do servidor</label>
+                <input type="text" id="set-server-name" class="input" placeholder="KomaHub" />
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="set-grid-density">Densidade da Grade de Capas</label>
+                  <select id="set-grid-density" class="input">
+                    <option value="compact">Compacta (mais capas por linha)</option>
+                    <option value="comfortable">Confortável (equilibrado)</option>
+                    <option value="large">Pôster Grande</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="set-default-lang">Idioma padrão de importação</label>
+                  <input type="text" id="set-default-lang" class="input" placeholder="pt-BR" />
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-info">
+                  <strong>Mostrar resumo de métricas na Biblioteca</strong>
+                  <span>Exibe os cartões de séries, capítulos, páginas e economia E-Ink no topo.</span>
+                </div>
+                <input type="checkbox" id="set-show-stats" style="width:18px;height:18px;accent-color:var(--accent);" />
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-info">
+                  <strong>Direção padrão para novas séries</strong>
+                  <span>Usado ao importar obras novas sem metadado explícito.</span>
+                </div>
+                <select id="set-default-dir" class="input input-compact">
+                  <option value="rtl">Mangá (RTL)</option>
+                  <option value="ltr">Ocidental (LTR)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS 2: WEB READER DEFAULTS -->
+        <div class="subpane" id="pane-cfg-reader">
+          <div class="card" style="max-width:760px;">
+            <h3>Padrões do Leitor Web Pro</h3>
+            <div class="setting-row">
+              <div class="setting-row-info">
+                <strong>Modo de leitura padrão</strong>
+                <span>Aplicado automaticamente ao abrir qualquer capítulo sem progresso prévio.</span>
+              </div>
+              <select id="set-reader-mode" class="input input-compact">
+                <option value="rtl">Mangá (RTL)</option>
+                <option value="panel_rtl">Guided Panel View (RTL)</option>
+                <option value="double_rtl">Página Dupla (RTL)</option>
+                <option value="ltr">Ocidental (LTR)</option>
+                <option value="webtoon">Webtoon (Scroll)</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-row-info">
+                <strong>Ajuste de zoom padrão</strong>
+                <span>Controla como cada página ocupa a tela do navegador.</span>
+              </div>
+              <select id="set-reader-fit" class="input input-compact">
+                <option value="fit-height">Ajustar Altura</option>
+                <option value="fit-width">Ajustar Largura</option>
+                <option value="original">Original 100%</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-row-info">
+                <strong>Filtro visual padrão</strong>
+                <span>Sépia ou alto contraste estilo E-Ink para reduzir cansaço visual.</span>
+              </div>
+              <select id="set-reader-filter" class="input input-compact">
+                <option value="none">Cor Normal</option>
+                <option value="sepia">Sépia</option>
+                <option value="eink">E-Ink Alto Contraste</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-row-info">
+                <strong>Avançar automaticamente para o próximo capítulo</strong>
+                <span>Passa para o capítulo seguinte ao avançar depois da última página.</span>
+              </div>
+              <input type="checkbox" id="set-reader-autonext" style="width:18px;height:18px;accent-color:var(--accent);" />
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS 3: CONVERTER DEFAULTS -->
+        <div class="subpane" id="pane-cfg-converter">
+          <div class="card" style="max-width:760px;">
+            <h3>Padrões do Estúdio E-Ink</h3>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="set-conv-preset">Preset de Dispositivo Padrão</label>
+                <select id="set-conv-preset" class="input"></select>
+              </div>
+              <div class="form-group">
+                <label for="set-conv-format">Formato de Saída Padrão</label>
+                <select id="set-conv-format" class="input">
+                  <option value="cbz">CBZ (KOReader)</option>
+                  <option value="kepub">KEPUB (Kobo)</option>
+                  <option value="epub">EPUB 3 (Kindle)</option>
+                  <option value="pdf">PDF</option>
+                  <option value="images_zip">ZIP de Imagens</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="set-conv-quality">Qualidade Padrão (10–100)</label>
+                <input type="number" id="set-conv-quality" class="input" min="10" max="100" value="88" />
+              </div>
+              <div class="form-group">
+                <label for="set-conv-maxmb">Auto-Split Padrão em MB (vazio = desativado)</label>
+                <input type="number" id="set-conv-maxmb" class="input" step="10" placeholder="Ex: 180 para Send to Kindle" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS 4: AUTOMATION, WATCH FOLDER, GLOBAL UPDATE & USB -->
+        <div class="subpane" id="pane-cfg-automation">
+          <div class="settings-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3>Watch Folder Automático</h3>
+                <span class="tag" id="watch-daemon-badge">Manual</span>
+              </div>
+              <p class="small muted mb-12">Importa automaticamente arquivos novos (.cbz, .cb7, .cbr, .epub, .pdf, pastas) deduplicados via SHA-256.</p>
+              <div class="form-row">
+                <div class="form-group grow-2">
+                  <label for="watch-folder-input">Pasta Monitorada (vazio = data/watch)</label>
+                  <input type="text" id="watch-folder-input" class="input" placeholder="data/watch" />
+                </div>
+                <div class="form-group" style="max-width:120px;">
+                  <label for="watch-interval-input">Intervalo (s)</label>
+                  <input type="number" id="watch-interval-input" class="input" min="5" max="3600" value="20" />
+                </div>
+              </div>
+              <div class="toggles-grid">
+                <label class="toggle"><input type="checkbox" id="watch-enabled-toggle" /><span>Monitorar em segundo plano</span></label>
+                <label class="toggle"><input type="checkbox" id="watch-autoconv-toggle" /><span>Auto-converter ao importar</span></label>
+              </div>
+              <div class="form-row">
+                <div class="form-group"><label for="watch-preset-select">Preset</label><select id="watch-preset-select" class="input"></select></div>
+                <div class="form-group">
+                  <label for="watch-format-select">Formato</label>
+                  <select id="watch-format-select" class="input">
+                    <option value="cbz">CBZ</option><option value="kepub">KEPUB</option><option value="epub">EPUB</option><option value="pdf">PDF</option>
+                  </select>
+                </div>
+                <div class="form-group"><label for="watch-copy-target-select">Auto-Copiar USB</label><select id="watch-copy-target-select" class="input"></select></div>
+              </div>
+              <div class="btn-group">
+                <button class="btn btn-primary btn-sm" id="btn-save-watch-auto">Salvar Watch Folder</button>
+                <button class="btn btn-secondary btn-sm" id="btn-watch-scan-panel">Escanear Agora</button>
+              </div>
+              <div class="small muted mt-12">Pasta ativa: <code id="watch-dir-path">data/watch</code></div>
+              <div id="watch-scan-result" class="inline-status"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>Agendamento Global &amp; Destinos USB</h3>
+                <span class="tag" id="gmon-status-badge">Manual</span>
+              </div>
+              <div class="schedule-bar mb-16">
+                <label class="toggle"><input type="checkbox" id="gmon-enabled" /><span>Checagem Global Automática</span></label>
+                <label class="small muted" style="display:flex;align-items:center;gap:6px;">
+                  A cada <input type="number" id="gmon-hours" class="input input-compact" style="width:70px;" min="1" max="168" value="6" /> h
+                </label>
+                <label class="toggle"><input type="checkbox" id="gmon-autoimport" /><span>Auto-importar novos</span></label>
+                <div class="btn-group">
+                  <button class="btn btn-primary btn-xs" id="btn-save-gmon">Salvar</button>
+                  <button class="btn btn-secondary btn-xs" id="btn-run-gmon-now">Executar Agora</button>
+                </div>
+              </div>
+
+              <h4 class="mb-8">Destinos USB / Pasta de Sincronização</h4>
+              <div class="form-row">
+                <div class="form-group"><label for="target-name">Nome</label><input type="text" id="target-name" class="input" placeholder="Ex: Kobo Libra USB" /></div>
+                <div class="form-group grow-2"><label for="target-path">Caminho</label><input type="text" id="target-path" class="input" placeholder="Ex: E:\Books\Manga" /></div>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="btn-save-target">+ Salvar Destino USB</button>
+              <div id="targets-list" class="list-stack mt-12"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS 5: COLLECTION, PROFILES, BACKUP & SYSTEM -->
+        <div class="subpane" id="pane-cfg-system">
+          <div class="settings-grid">
+            <div class="card">
+              <h3>Backup &amp; Perfis Locais</h3>
+              <p class="small muted mb-12">Exporte um arquivo ZIP portável contendo backup consistente do banco SQLite + snapshot JSON de todos os metadados.</p>
+              <a class="btn btn-primary btn-sm" href="/api/backup/export">Baixar Backup Completo (.zip)</a>
+
+              <div class="subpanel">
+                <div class="row-between mb-8">
+                  <h4>Perfis Locais</h4>
+                  <button class="btn btn-secondary btn-xs" id="btn-settings-add-profile">+ Novo Perfil</button>
+                </div>
+                <div id="settings-profiles-list" class="list-stack"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>Informações do Sistema</h3>
+              <div id="system-info-list" class="list-stack"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- COMMAND PALETTE (Ctrl+K) -->
+  <div class="modal-backdrop hidden" id="modal-cmdk">
+    <div class="modal modal-cmdk">
+      <div class="cmdk-input-wrap">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-tertiary)"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="text" id="cmdk-input" class="cmdk-input" placeholder="Ir para uma série, tela ou mudar tema..." autocomplete="off" />
+        <kbd>ESC</kbd>
+      </div>
+      <div id="cmdk-results" class="cmdk-list"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: IMPORT -->
+  <div class="modal-backdrop hidden" id="modal-import">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Importar para Biblioteca</h3>
+        <button class="icon-btn" data-close-modal="modal-import">&times;</button>
+      </div>
+      <div class="tabs">
+        <button class="tab active" data-import-tab="upload">Upload (CBZ / CB7 / CBR / EPUB / PDF)</button>
+        <button class="tab" data-import-tab="local">Pasta ou Arquivo Local</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="imp-series-select">Série existente (opcional)</label>
+            <select id="imp-series-select" class="input"></select>
+          </div>
+          <div class="form-group">
+            <label for="imp-series-title">Ou nome da nova série</label>
+            <input type="text" id="imp-series-title" class="input" placeholder="Ex: Mob Psycho 100" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label for="imp-ch-num">Capítulo (opcional)</label><input type="text" id="imp-ch-num" class="input" placeholder="Auto" /></div>
+          <div class="form-group"><label for="imp-vol">Volume (opcional)</label><input type="text" id="imp-vol" class="input" placeholder="Ex: 01" /></div>
+        </div>
+
+        <div id="import-pane-upload">
+          <div class="dropzone" id="upload-dropzone">
+            <input type="file" id="imp-files" multiple accept=".cbz,.zip,.cb7,.cbr,.epub,.pdf,.png,.jpg,.jpeg,.webp" />
+            <div class="dropzone-label">
+              <strong>Clique ou arraste arquivos aqui</strong>
+              <span class="muted">Aceita .cbz, .cb7, .cbr, .zip, .epub, .pdf ou lotes de imagens</span>
+              <span id="upload-file-summary" class="accent-text"></span>
+            </div>
+          </div>
+          <button class="btn btn-primary btn-block mt-12" id="btn-submit-upload">Importar Arquivos</button>
+        </div>
+
+        <div id="import-pane-local" class="hidden">
+          <div class="form-group">
+            <label for="imp-local-path">Caminho no computador</label>
+            <input type="text" id="imp-local-path" class="input" placeholder="Ex: C:\Mangas\MinhaSerie" />
+            <small class="muted">Aceita pasta com capítulos, pasta de imagens ou arquivo .cbz / .cb7 / .cbr / .epub / .pdf.</small>
+          </div>
+          <button class="btn btn-primary btn-block mt-12" id="btn-submit-local">Importar do Disco</button>
+        </div>
+
+        <div id="import-status" class="inline-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: VISUAL CHAPTER PAGE EDITOR -->
+  <div class="modal-backdrop hidden" id="modal-page-editor">
+    <div class="modal modal-xl">
+      <div class="modal-header">
+        <div>
+          <h3 id="editor-title">Editor Visual de Páginas</h3>
+          <div class="small muted" id="editor-subtitle"></div>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-secondary btn-xs" id="btn-editor-select-blanks">Marcar Em Branco</button>
+          <button class="btn btn-danger btn-xs" id="btn-editor-delete-sel">Excluir Marcadas</button>
+          <button class="btn btn-primary btn-xs" id="btn-editor-save-order">Salvar Ordem</button>
+          <button class="icon-btn" data-close-modal="modal-page-editor">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="editor-pages-grid" class="editor-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ANILIST METADATA -->
+  <div class="modal-backdrop hidden" id="modal-anilist">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>Buscar Metadados (AniList)</h3>
+        <button class="icon-btn" data-close-modal="modal-anilist">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="header-actions mb-12">
+          <input type="search" id="anilist-query" class="input grow-1" placeholder="Nome do mangá..." />
+          <button class="btn btn-primary" id="btn-anilist-search">Buscar</button>
+        </div>
+        <div id="anilist-results" class="list-stack"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: FULL WEB MANGA READER PRO -->
+  <div class="modal-backdrop hidden" id="modal-reader">
+    <div class="modal modal-reader">
+      <div class="modal-header">
+        <div>
+          <h3 id="reader-title">Leitor Web</h3>
+          <div class="small muted" id="reader-subtitle"></div>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-secondary btn-xs" id="btn-reader-prev-ch" title="Capítulo Anterior">&laquo; Cap</button>
+          <button class="btn btn-secondary btn-xs" id="btn-reader-next-ch" title="Próximo Capítulo">Cap &raquo;</button>
+          <select id="reader-mode-select" class="input input-compact">
+            <option value="rtl">Mangá (RTL)</option>
+            <option value="panel_rtl">Quadro a Quadro (RTL)</option>
+            <option value="double_rtl">Página Dupla (RTL)</option>
+            <option value="ltr">Ocidental (LTR)</option>
+            <option value="webtoon">Webtoon (Scroll)</option>
+          </select>
+          <select id="reader-fit-select" class="input input-compact" title="Zoom">
+            <option value="fit-height">Ajustar Altura</option>
+            <option value="fit-width">Ajustar Largura</option>
+            <option value="original">Original 100%</option>
+          </select>
+          <select id="reader-filter-select" class="input input-compact" title="Filtro">
+            <option value="none">Normal</option>
+            <option value="sepia">Sépia</option>
+            <option value="eink">E-Ink Contraste</option>
+          </select>
+          <button class="btn btn-ghost btn-sm" id="btn-reader-prev">&larr;</button>
+          <span id="reader-counter" class="muted small tabular">1 / 1</span>
+          <button class="btn btn-ghost btn-sm" id="btn-reader-next">&rarr;</button>
+          <button class="icon-btn" data-close-modal="modal-reader">&times;</button>
+        </div>
+      </div>
+      <div class="reader-stage" id="reader-stage"></div>
+      <div class="reader-footer">
+        <span class="small muted tabular" id="reader-scrub-label">Pág. 1</span>
+        <input type="range" id="reader-scrubber" min="0" max="0" value="0" />
+        <span class="small muted tabular" id="reader-scrub-total">1</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: SERIES METADATA, CATEGORIES & CUSTOM COVER -->
+  <div class="modal-backdrop hidden" id="modal-edit-series">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>Editar Metadados, Categorias &amp; Capa</h3>
+        <button class="icon-btn" data-close-modal="modal-edit-series">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <div class="form-group grow-2"><label for="edit-ser-title">Título</label><input type="text" id="edit-ser-title" class="input" /></div>
+          <div class="form-group"><label for="edit-ser-library">Biblioteca</label><select id="edit-ser-library" class="input"></select></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label for="edit-ser-author">Autor</label><input type="text" id="edit-ser-author" class="input" /></div>
+          <div class="form-group"><label for="edit-ser-artist">Artista</label><input type="text" id="edit-ser-artist" class="input" /></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label for="edit-ser-lang">Idioma</label><input type="text" id="edit-ser-lang" class="input" placeholder="pt-BR" /></div>
+          <div class="form-group">
+            <label for="edit-ser-dir">Direção</label>
+            <select id="edit-ser-dir" class="input"><option value="rtl">Mangá (RTL)</option><option value="ltr">Ocidental (LTR)</option></select>
+          </div>
+          <div class="form-group">
+            <label for="edit-ser-status">Status</label>
+            <select id="edit-ser-status" class="input">
+              <option value="unknown">Desconhecido</option><option value="ongoing">Em andamento</option><option value="completed">Finalizado</option><option value="hiatus">Hiato</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group"><label for="edit-ser-tags">Tags (vírgula)</label><input type="text" id="edit-ser-tags" class="input" /></div>
+        <div class="form-group"><label for="edit-ser-desc">Sinopse</label><textarea id="edit-ser-desc" class="input" rows="3"></textarea></div>
+        <div class="form-group"><label>Categorias</label><div id="edit-ser-categories" class="chip-row"></div></div>
+        <div class="form-group"><label for="edit-ser-cover-file">Capa Personalizada (PNG/JPG/WebP)</label><input type="file" id="edit-ser-cover-file" class="input" accept=".png,.jpg,.jpeg,.webp" /></div>
+        <button class="btn btn-primary btn-block mt-12" id="btn-save-series-meta">Salvar Alterações</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD TO READING LIST -->
+  <div class="modal-backdrop hidden" id="modal-add-to-list">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Adicionar à Lista de Leitura</h3>
+        <button class="icon-btn" data-close-modal="modal-add-to-list">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group"><label for="addlist-select">Lista</label><select id="addlist-select" class="input"></select></div>
+        <div class="form-group"><label for="addlist-chapter-select">Escopo</label><select id="addlist-chapter-select" class="input"></select></div>
+        <div class="form-group"><label for="addlist-note">Nota (opcional)</label><input type="text" id="addlist-note" class="input" /></div>
+        <button class="btn btn-primary btn-block mt-12" id="btn-confirm-add-list">Adicionar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: AUTO-GENERATED PLUGIN SETTINGS -->
+  <div class="modal-backdrop hidden" id="modal-plugin-settings">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="plugin-settings-title">Configurar Plugin</h3>
+        <button class="icon-btn" data-close-modal="modal-plugin-settings">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="plugin-settings-form"></div>
+        <button class="btn btn-primary btn-block mt-12" id="btn-save-plugin-settings">Salvar Configurações</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-root" class="toast-root"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

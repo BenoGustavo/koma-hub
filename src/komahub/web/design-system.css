@@ -1,0 +1,301 @@
+/* KomaHub Ink & Studio Design System (v1.1)
+ * Inspired by Linear, Radix Colors, Raycast & Japanese print craftsmanship.
+ *
+ * Themes:
+ *  - [data-theme="sumi"]  : Obsidian-carbon dark studio (default)
+ *  - [data-theme="washi"] : Warm archival Japanese paper daylight mode
+ *  - [data-theme="eink"]  : Pure monochrome high-contrast Carta E-Ink mode
+ *
+ * Accents:
+ *  - [data-accent="vermilion|indigo|emerald|sakura|mono"]
+ *
+ * Grid Density:
+ *  - [data-density="compact|comfortable|large"]
+ */
+
+:root,
+[data-theme="sumi"] {
+  color-scheme: dark;
+
+  /* Elevation & Surfaces (Obsidian Carbon — crisp layers, zero muddy navy) */
+  --bg-canvas: #09090b;
+  --bg-sidebar: #0e0f13;
+  --surface-1: #13151b;
+  --surface-2: #191c24;
+  --surface-3: #222632;
+  --surface-input: #0e1015;
+  --surface-glass: rgba(19, 21, 27, 0.84);
+  --backdrop: rgba(4, 5, 8, 0.78);
+
+  /* Hairline Borders */
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --border-default: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.2);
+
+  /* Ink Typography */
+  --text-primary: #f4f4f6;
+  --text-secondary: #9fa4b6;
+  --text-tertiary: #6b7085;
+  --text-on-accent: #ffffff;
+
+  /* Status Semantics */
+  --ok: #10b981;
+  --ok-soft: rgba(16, 185, 129, 0.14);
+  --ok-border: rgba(16, 185, 129, 0.35);
+  --ok-text: #6ee7b7;
+
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --warn-border: rgba(245, 158, 11, 0.36);
+  --warn-text: #fde68a;
+
+  --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.14);
+  --danger-border: rgba(239, 68, 68, 0.36);
+  --danger-text: #fca5a5;
+
+  /* Shadows & Specular Highlights */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.62);
+  --inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --btn-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --ambient-glow: radial-gradient(760px 300px at 50% -120px, var(--accent-glow), transparent 72%);
+
+  /* Cover placeholder */
+  --cover-placeholder-bg: linear-gradient(155deg, #212533, #11131a);
+
+  /* Radii & Motion */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-full: 999px;
+  --ease: 160ms cubic-bezier(0.2, 0, 0, 1);
+
+  /* Typography */
+  --font-sans: Inter, "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Grid Density (default: comfortable) */
+  --grid-min: 182px;
+  --grid-gap: 18px;
+}
+
+/* Theme 2: Washi Daylight (Warm Archival Paper) */
+[data-theme="washi"] {
+  color-scheme: light;
+
+  --bg-canvas: #f6f5f0;
+  --bg-sidebar: #efede6;
+  --surface-1: #ffffff;
+  --surface-2: #f4f2ec;
+  --surface-3: #e8e5dc;
+  --surface-input: #ffffff;
+  --surface-glass: rgba(255, 255, 255, 0.88);
+  --backdrop: rgba(16, 18, 26, 0.48);
+
+  --border-subtle: rgba(20, 22, 30, 0.08);
+  --border-default: rgba(20, 22, 30, 0.13);
+  --border-strong: rgba(20, 22, 30, 0.24);
+
+  --text-primary: #14151a;
+  --text-secondary: #535869;
+  --text-tertiary: #7d8396;
+  --text-on-accent: #ffffff;
+
+  --ok: #059669;
+  --ok-soft: rgba(5, 150, 105, 0.1);
+  --ok-border: rgba(5, 150, 105, 0.32);
+  --ok-text: #047857;
+
+  --warn: #d97706;
+  --warn-soft: rgba(217, 119, 6, 0.11);
+  --warn-border: rgba(217, 119, 6, 0.34);
+  --warn-text: #b45309;
+
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.09);
+  --danger-border: rgba(220, 38, 38, 0.3);
+  --danger-text: #b91c1c;
+
+  --shadow-sm: 0 1px 2px rgba(15, 18, 28, 0.06);
+  --shadow-md: 0 6px 20px rgba(15, 18, 28, 0.08);
+  --shadow-lg: 0 20px 48px rgba(15, 18, 28, 0.16);
+  --inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --btn-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  --ambient-glow: radial-gradient(760px 260px at 50% -130px, var(--accent-glow), transparent 72%);
+
+  --cover-placeholder-bg: linear-gradient(155deg, #e5e2d8, #d6d2c5);
+}
+
+/* Theme 3: E-Ink Paper (High-Contrast Monochrome Carta) */
+[data-theme="eink"] {
+  color-scheme: light;
+
+  --bg-canvas: #ffffff;
+  --bg-sidebar: #ffffff;
+  --surface-1: #ffffff;
+  --surface-2: #f4f4f4;
+  --surface-3: #e6e6e6;
+  --surface-input: #ffffff;
+  --surface-glass: #ffffff;
+  --backdrop: rgba(0, 0, 0, 0.55);
+
+  --border-subtle: #444444;
+  --border-default: #111111;
+  --border-strong: #000000;
+
+  --text-primary: #000000;
+  --text-secondary: #222222;
+  --text-tertiary: #444444;
+  --text-on-accent: #ffffff;
+
+  --ok: #000000;
+  --ok-soft: #efefef;
+  --ok-border: #000000;
+  --ok-text: #000000;
+
+  --warn: #000000;
+  --warn-soft: #efefef;
+  --warn-border: #000000;
+  --warn-text: #000000;
+
+  --danger: #000000;
+  --danger-soft: #efefef;
+  --danger-border: #000000;
+  --danger-text: #000000;
+
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --inset-highlight: none;
+  --btn-highlight: none;
+  --ambient-glow: none;
+  --ease: 0ms linear;
+
+  --cover-placeholder-bg: #f0f0f0;
+}
+
+/* ---- Accent Palettes ---- */
+
+:root,
+[data-accent="vermilion"] {
+  --accent: #f97316;
+  --accent-hover: #ea580c;
+  --accent-soft: rgba(249, 115, 22, 0.14);
+  --accent-border: rgba(249, 115, 22, 0.4);
+  --accent-text: #fb923c;
+  --accent-glow: rgba(249, 115, 22, 0.14);
+  --focus-ring: 0 0 0 3px rgba(249, 115, 22, 0.28);
+}
+
+[data-theme="washi"][data-accent="vermilion"] {
+  --accent: #ea580c;
+  --accent-hover: #c2410c;
+  --accent-text: #c2410c;
+  --accent-soft: rgba(234, 88, 12, 0.1);
+  --accent-glow: rgba(234, 88, 12, 0.08);
+}
+
+[data-accent="indigo"] {
+  --accent: #6366f1;
+  --accent-hover: #4f46e5;
+  --accent-soft: rgba(99, 102, 241, 0.15);
+  --accent-border: rgba(99, 102, 241, 0.42);
+  --accent-text: #a5b4fc;
+  --accent-glow: rgba(99, 102, 241, 0.15);
+  --focus-ring: 0 0 0 3px rgba(99, 102, 241, 0.28);
+}
+
+[data-theme="washi"][data-accent="indigo"] {
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-text: #4338ca;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --accent-glow: rgba(79, 70, 229, 0.08);
+}
+
+[data-accent="emerald"] {
+  --accent: #10b981;
+  --accent-hover: #059669;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-border: rgba(16, 185, 129, 0.4);
+  --accent-text: #6ee7b7;
+  --accent-glow: rgba(16, 185, 129, 0.14);
+  --focus-ring: 0 0 0 3px rgba(16, 185, 129, 0.28);
+}
+
+[data-theme="washi"][data-accent="emerald"] {
+  --accent: #059669;
+  --accent-hover: #047857;
+  --accent-text: #047857;
+  --accent-soft: rgba(5, 150, 105, 0.1);
+  --accent-glow: rgba(5, 150, 105, 0.08);
+}
+
+[data-accent="sakura"] {
+  --accent: #ec4899;
+  --accent-hover: #db2777;
+  --accent-soft: rgba(236, 72, 153, 0.14);
+  --accent-border: rgba(236, 72, 153, 0.4);
+  --accent-text: #f9a8d4;
+  --accent-glow: rgba(236, 72, 153, 0.14);
+  --focus-ring: 0 0 0 3px rgba(236, 72, 153, 0.28);
+}
+
+[data-theme="washi"][data-accent="sakura"] {
+  --accent: #db2777;
+  --accent-hover: #be185d;
+  --accent-text: #be185d;
+  --accent-soft: rgba(219, 39, 119, 0.1);
+  --accent-glow: rgba(219, 39, 119, 0.08);
+}
+
+[data-accent="mono"] {
+  --accent: #e4e4e7;
+  --accent-hover: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.1);
+  --accent-border: rgba(255, 255, 255, 0.34);
+  --accent-text: #f4f4f5;
+  --accent-glow: rgba(255, 255, 255, 0.06);
+  --text-on-accent: #09090b;
+  --focus-ring: 0 0 0 3px rgba(255, 255, 255, 0.22);
+}
+
+[data-theme="washi"][data-accent="mono"] {
+  --accent: #18181b;
+  --accent-hover: #000000;
+  --accent-soft: rgba(24, 24, 27, 0.08);
+  --accent-border: rgba(24, 24, 27, 0.3);
+  --accent-text: #18181b;
+  --accent-glow: rgba(24, 24, 27, 0.05);
+  --text-on-accent: #ffffff;
+  --focus-ring: 0 0 0 3px rgba(24, 24, 27, 0.2);
+}
+
+/* Force pure monochrome accent inside E-Ink Paper theme */
+[data-theme="eink"] {
+  --accent: #000000;
+  --accent-hover: #222222;
+  --accent-soft: #efefef;
+  --accent-border: #000000;
+  --accent-text: #000000;
+  --accent-glow: transparent;
+  --text-on-accent: #ffffff;
+  --focus-ring: 0 0 0 2px #000000;
+}
+
+/* ---- Grid Density ---- */
+[data-density="compact"] {
+  --grid-min: 146px;
+  --grid-gap: 14px;
+}
+[data-density="comfortable"] {
+  --grid-min: 182px;
+  --grid-gap: 18px;
+}
+[data-density="large"] {
+  --grid-min: 226px;
+  --grid-gap: 22px;
+}

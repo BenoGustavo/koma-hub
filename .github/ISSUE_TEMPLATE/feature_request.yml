@@ -1,0 +1,18 @@
+name: Feature Request
+description: Sugerir um novo recurso, preset E-Ink ou melhoria de UX
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qual problema isso resolve?
+      placeholder: Conte o cenário de leitura/biblioteca em que isso ajudaria.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Solução sugerida
+      placeholder: Descreva como imagina a experiência ou API.
+    validations:
+      required: true

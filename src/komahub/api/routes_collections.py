@@ -1,0 +1,379 @@
+from __future__ import annotations
+
+import io
+import json
+import platform
+import sqlite3
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
+
+from komahub import __version__
+from komahub.models import (
+    CategoryCreate,
+    CategoryOut,
+    CoverFromPageRequest,
+    LibraryCreate,
+    LibraryOut,
+    MarkReadRequest,
+    ProfileCreate,
+    ProfileOut,
+    ReadingListCreate,
+    ReadingListItemAdd,
+    ReadingListOut,
+    ReadingListReorder,
+    SeriesCategoriesUpdate,
+    UserPreferences,
+    UserPreferencesUpdate,
+)
+from komahub.services.imaging import list_sorted_images, make_cover_thumbnail
+
+router = APIRouter(prefix="/api", tags=["collections"])
+
+
+def resolve_profile_id(request: Request) -> int:
+    raw = request.headers.get("x-komahub-profile") or request.query_params.get("profile_id")
+    if raw and str(raw).isdigit():
+        pid = int(raw)
+        if request.app.state.db.get_profile(pid):
+            return pid
+    return 1
+
+
+# ---- Libraries ----
+
+
+@router.get("/libraries", response_model=list[LibraryOut])
+def list_libraries(request: Request):
+    return request.app.state.db.list_libraries()
+
+
+@router.post("/libraries", response_model=LibraryOut, status_code=201)
+def create_library(request: Request, payload: LibraryCreate):
+    try:
+        return request.app.state.db.create_library(
+            name=payload.name,
+            description=payload.description,
+            default_direction=payload.default_direction.value,
+            root_path=payload.root_path,
+        )
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Já existe uma biblioteca com este nome.") from exc
+
+
+@router.delete("/libraries/{library_id}")
+def delete_library(request: Request, library_id: int):
+    if library_id == 1:
+        raise HTTPException(status_code=400, detail="Não é possível excluir a biblioteca principal.")
+    if not request.app.state.db.delete_library(library_id):
+        raise HTTPException(status_code=404, detail="Biblioteca não encontrada.")
+    return {"deleted": True, "library_id": library_id}
+
+
+# ---- Categories / Collections ----
+
+
+@router.get("/categories", response_model=list[CategoryOut])
+def list_categories(request: Request):
+    return request.app.state.db.list_categories()
+
+
+@router.post("/categories", response_model=CategoryOut, status_code=201)
+def create_category(request: Request, payload: CategoryCreate):
+    try:
+        return request.app.state.db.create_category(name=payload.name, color=payload.color)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Já existe uma categoria com este nome.") from exc
+
+
+@router.delete("/categories/{category_id}")
+def delete_category(request: Request, category_id: int):
+    if not request.app.state.db.delete_category(category_id):
+        raise HTTPException(status_code=404, detail="Categoria não encontrada.")
+    return {"deleted": True, "category_id": category_id}
+
+
+@router.put("/series/{series_id}/categories")
+def set_series_categories(request: Request, series_id: int, payload: SeriesCategoriesUpdate):
+    db = request.app.state.db
+    if not db.get_series(series_id):
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    cats = db.set_series_categories(series_id, payload.category_ids)
+    return {"series_id": series_id, "categories": cats}
+
+
+# ---- Ordered Reading Lists ----
+
+
+@router.get("/reading-lists", response_model=list[ReadingListOut])
+def list_reading_lists(request: Request):
+    return request.app.state.db.list_reading_lists()
+
+
+@router.post("/reading-lists", response_model=ReadingListOut, status_code=201)
+def create_reading_list(request: Request, payload: ReadingListCreate):
+    try:
+        return request.app.state.db.create_reading_list(name=payload.name, description=payload.description)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Já existe uma lista de leitura com este nome.") from exc
+
+
+@router.get("/reading-lists/{list_id}", response_model=ReadingListOut)
+def get_reading_list(request: Request, list_id: int):
+    rl = request.app.state.db.get_reading_list(list_id)
+    if not rl:
+        raise HTTPException(status_code=404, detail="Lista de leitura não encontrada.")
+    return rl
+
+
+@router.delete("/reading-lists/{list_id}")
+def delete_reading_list(request: Request, list_id: int):
+    if not request.app.state.db.delete_reading_list(list_id):
+        raise HTTPException(status_code=404, detail="Lista de leitura não encontrada.")
+    return {"deleted": True, "list_id": list_id}
+
+
+@router.post("/reading-lists/{list_id}/items", response_model=ReadingListOut)
+def add_reading_list_item(request: Request, list_id: int, payload: ReadingListItemAdd):
+    db = request.app.state.db
+    if not db.get_reading_list(list_id):
+        raise HTTPException(status_code=404, detail="Lista de leitura não encontrada.")
+    if not db.get_series(payload.series_id):
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    return db.add_reading_list_item(
+        list_id=list_id,
+        series_id=payload.series_id,
+        chapter_id=payload.chapter_id,
+        note=payload.note,
+    )
+
+
+@router.put("/reading-lists/{list_id}/reorder", response_model=ReadingListOut)
+def reorder_reading_list(request: Request, list_id: int, payload: ReadingListReorder):
+    rl = request.app.state.db.reorder_reading_list_items(list_id, payload.item_ids)
+    if not rl:
+        raise HTTPException(status_code=404, detail="Lista de leitura não encontrada.")
+    return rl
+
+
+@router.delete("/reading-lists/{list_id}/items/{item_id}")
+def remove_reading_list_item(request: Request, list_id: int, item_id: int):
+    if not request.app.state.db.remove_reading_list_item(list_id, item_id):
+        raise HTTPException(status_code=404, detail="Item não encontrado.")
+    return {"deleted": True, "item_id": item_id}
+
+
+# ---- Multi-User Local Profiles ----
+
+
+@router.get("/profiles", response_model=list[ProfileOut])
+def list_profiles(request: Request):
+    return request.app.state.db.list_profiles()
+
+
+@router.post("/profiles", response_model=ProfileOut, status_code=201)
+def create_profile(request: Request, payload: ProfileCreate):
+    try:
+        return request.app.state.db.create_profile(name=payload.name, color=payload.color)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Já existe um perfil com este nome.") from exc
+
+
+@router.delete("/profiles/{profile_id}")
+def delete_profile(request: Request, profile_id: int):
+    if profile_id == 1:
+        raise HTTPException(status_code=400, detail="Não é possível remover o perfil principal.")
+    if not request.app.state.db.delete_profile(profile_id):
+        raise HTTPException(status_code=404, detail="Perfil não encontrado.")
+    return {"deleted": True, "profile_id": profile_id}
+
+
+# ---- Mark Read / Unread ----
+
+
+@router.post("/chapters/{chapter_id}/read")
+def mark_chapter_read_route(request: Request, chapter_id: int, payload: MarkReadRequest):
+    pid = resolve_profile_id(request)
+    res = request.app.state.db.mark_chapter_read(chapter_id, read=payload.read, profile_id=pid)
+    if not res:
+        raise HTTPException(status_code=404, detail="Capítulo não encontrado.")
+    return res
+
+
+@router.post("/series/{series_id}/read")
+def mark_series_read_route(request: Request, series_id: int, payload: MarkReadRequest):
+    db = request.app.state.db
+    if not db.get_series(series_id):
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    pid = resolve_profile_id(request)
+    count = db.mark_series_read(series_id, read=payload.read, profile_id=pid)
+    return {"series_id": series_id, "read": payload.read, "chapters_updated": count}
+
+
+# ---- Custom Cover Upload & Set Page as Cover ----
+
+
+@router.post("/series/{series_id}/cover/upload")
+async def upload_series_cover(request: Request, series_id: int, file: UploadFile = File(...)):
+    settings = request.app.state.settings
+    db = request.app.state.db
+    if not db.get_series(series_id):
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    tmp = settings.tmp_dir / f"custom_cover_{series_id}.img"
+    tmp.write_bytes(await file.read())
+    try:
+        dest = settings.covers_dir / f"series_{series_id}.jpg"
+        make_cover_thumbnail(tmp, dest)
+        updated = db.update_series(series_id, cover_path=str(dest))
+        return updated
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Imagem de capa inválida: {exc}") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+@router.post("/series/{series_id}/cover/from-page")
+def set_cover_from_page(request: Request, series_id: int, payload: CoverFromPageRequest):
+    settings = request.app.state.settings
+    db = request.app.state.db
+    if not db.get_series(series_id):
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    chap = db.get_chapter(payload.chapter_id)
+    if not chap or int(chap["series_id"]) != series_id:
+        raise HTTPException(status_code=404, detail="Capítulo não encontrado nesta série.")
+    images = list_sorted_images(Path(chap["folder_path"]))
+    if payload.page_index >= len(images):
+        raise HTTPException(status_code=400, detail="Índice de página fora do intervalo.")
+    dest = settings.covers_dir / f"series_{series_id}.jpg"
+    make_cover_thumbnail(images[payload.page_index], dest)
+    return db.update_series(series_id, cover_path=str(dest))
+
+
+# ---- Recent Updates Timeline, Reading Stats & Full Library Backup ----
+
+
+@router.get("/updates/recent")
+def get_recent_updates(
+    request: Request,
+    limit: int = Query(default=30, ge=1, le=200),
+    library_id: int | None = Query(default=None),
+):
+    return request.app.state.db.list_recent_updates(limit=limit, library_id=library_id)
+
+
+@router.get("/stats")
+def get_reading_stats(request: Request):
+    pid = resolve_profile_id(request)
+    return request.app.state.db.get_reading_stats(profile_id=pid)
+
+
+@router.get("/backup/export")
+def export_library_backup(request: Request):
+    """Download a complete portable backup ZIP containing SQLite DB + JSON metadata snapshot."""
+    settings = request.app.state.settings
+    db = request.app.state.db
+
+    snapshot = {
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "libraries": db.list_libraries(),
+        "categories": db.list_categories(),
+        "profiles": db.list_profiles(),
+        "reading_lists": db.list_reading_lists(),
+        "series": db.list_series(),
+        "opds_feeds": [
+            {"id": f["id"], "name": f["name"], "url": f["url"]} for f in db.list_opds_feeds()
+        ],
+        "plugin_repos": db.list_plugin_repos(),
+        "custom_presets": db.list_custom_presets(),
+        "watches": db.list_series_watches(),
+        "export_targets": db.list_export_targets(),
+    }
+
+    # Create a consistent online SQLite backup into temp file
+    tmp_db = settings.tmp_dir / "backup_komahub.db"
+    with db.connect() as src_conn:
+        dst_conn = sqlite3.connect(str(tmp_db))
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+
+    buf = io.BytesIO()
+    try:
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(tmp_db, arcname="komahub.db")
+            zf.writestr("metadata_snapshot.json", json.dumps(snapshot, ensure_ascii=False, indent=2))
+    finally:
+        tmp_db.unlink(missing_ok=True)
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="komahub_backup_{stamp}.zip"'},
+    )
+
+
+# ---- User Preferences & System Info (v1.1 Settings) ----
+
+USER_PREFERENCES_KV = "user_preferences"
+
+
+def _load_preferences(db) -> UserPreferences:
+    raw = db.get_kv(USER_PREFERENCES_KV)
+    if isinstance(raw, dict):
+        try:
+            return UserPreferences(**raw)
+        except Exception:
+            pass
+    return UserPreferences()
+
+
+@router.get("/settings", response_model=UserPreferences)
+def get_user_settings(request: Request):
+    return _load_preferences(request.app.state.db)
+
+
+@router.put("/settings", response_model=UserPreferences)
+def update_user_settings(request: Request, payload: UserPreferencesUpdate):
+    db = request.app.state.db
+    current = _load_preferences(db).model_dump()
+    patch = payload.model_dump(exclude_unset=True)
+    clear_max = bool(patch.pop("clear_converter_max_mb", False))
+    for key, val in patch.items():
+        if val is not None:
+            current[key] = val
+    if clear_max:
+        current["converter_default_max_mb"] = None
+    validated = UserPreferences(**current)
+    db.set_kv(USER_PREFERENCES_KV, validated.model_dump(mode="json"))
+    return validated
+
+
+@router.post("/settings/reset", response_model=UserPreferences)
+def reset_user_settings(request: Request):
+    defaults = UserPreferences()
+    request.app.state.db.set_kv(USER_PREFERENCES_KV, defaults.model_dump(mode="json"))
+    return defaults
+
+
+@router.get("/settings/system")
+def get_system_info(request: Request):
+    settings = request.app.state.settings
+    db = request.app.state.db
+    db_size = settings.db_path.stat().st_size if settings.db_path.exists() else 0
+    return {
+        "version": __version__,
+        "python_version": platform.python_version(),
+        "platform": platform.system(),
+        "data_dir": str(settings.data_dir),
+        "plugins_dir": str(settings.plugins_dir),
+        "watch_dir": str(settings.watch_dir),
+        "db_size_bytes": db_size,
+        "libraries_count": len(db.list_libraries()),
+        "categories_count": len(db.list_categories()),
+        "profiles_count": len(db.list_profiles()),
+        "plugins_count": len(request.app.state.registry.list_manifests()),
+    }

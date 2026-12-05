@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "komahub"
+version = "1.1.0"
+description = "Self-hosted open-source manga & comic library, E-Ink Pro multi-format studio, OPDS-PSE & KOReader Sync hub, Guided Panel View, and decoupled plugin platform."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "python-multipart>=0.0.12",
+    "pillow>=10.4.0",
+    "pymupdf>=1.24.0",
+    "py7zr>=0.22.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.9.0",
+    "segno>=1.6.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/BenoGustavo/koma-hub"
+Repository = "https://github.com/BenoGustavo/koma-hub"
+Issues = "https://github.com/BenoGustavo/koma-hub/issues"
+
+[project.scripts]
+komahub = "komahub.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_default_fixture_loop_scope = "function"
