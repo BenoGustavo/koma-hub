@@ -240,6 +240,37 @@ CREATE TABLE IF NOT EXISTS reading_history (
     FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS volume_covers (
+    series_id INTEGER NOT NULL,
+    volume TEXT NOT NULL,
+    cover_path TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (series_id, volume),
+    FOREIGN KEY (series_id) REFERENCES series(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS profile_favorites (
+    profile_id INTEGER NOT NULL DEFAULT 1,
+    series_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (profile_id, series_id),
+    FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE,
+    FOREIGN KEY (series_id) REFERENCES series(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS bookmarks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id INTEGER NOT NULL DEFAULT 1,
+    series_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL,
+    page_index INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE,
+    FOREIGN KEY (series_id) REFERENCES series(id) ON DELETE CASCADE,
+    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_chapters_series ON chapters(series_id);
 CREATE INDEX IF NOT EXISTS idx_exports_series ON exports(series_id);
 """
@@ -290,6 +321,12 @@ class Database:
                 conn.execute("ALTER TABLE series ADD COLUMN library_id INTEGER NOT NULL DEFAULT 1")
             if "status" not in ser_cols:
                 conn.execute("ALTER TABLE series ADD COLUMN status TEXT NOT NULL DEFAULT 'unknown'")
+            if "chapters_per_volume" not in ser_cols:
+                conn.execute("ALTER TABLE series ADD COLUMN chapters_per_volume INTEGER NOT NULL DEFAULT 8")
+            if "expected_volumes" not in ser_cols:
+                conn.execute("ALTER TABLE series ADD COLUMN expected_volumes INTEGER")
+            if "expected_chapters" not in ser_cols:
+                conn.execute("ALTER TABLE series ADD COLUMN expected_chapters INTEGER")
 
             # Ensure default Library (id=1) & default Profile (id=1)
             conn.execute(
@@ -383,6 +420,7 @@ class Database:
         language: str | None = None,
         status: str | None = None,
         read_status: str | None = None,
+        favorite_only: bool = False,
         sort: str = "updated_desc",
         profile_id: int = 1,
     ) -> list[dict[str, Any]]:
@@ -393,10 +431,11 @@ class Database:
                 (SELECT COUNT(*) FROM exports e WHERE e.series_id = s.id) AS export_count,
                 (SELECT COALESCE(SUM(c.page_count), 0) FROM chapters c WHERE c.series_id = s.id) AS total_pages,
                 (SELECT COUNT(*) FROM profile_reading_progress rp WHERE rp.series_id = s.id AND rp.profile_id = ? AND rp.percent >= 99.0) AS read_chapters_count,
-                (SELECT COUNT(*) FROM profile_reading_progress rp WHERE rp.series_id = s.id AND rp.profile_id = ? AND rp.percent > 0.0) AS started_chapters_count
+                (SELECT COUNT(*) FROM profile_reading_progress rp WHERE rp.series_id = s.id AND rp.profile_id = ? AND rp.percent > 0.0) AS started_chapters_count,
+                EXISTS(SELECT 1 FROM profile_favorites pf WHERE pf.series_id = s.id AND pf.profile_id = ?) AS is_favorite
             FROM series s
         """
-        params: list[Any] = [profile_id, profile_id]
+        params: list[Any] = [profile_id, profile_id, profile_id]
         clauses: list[str] = []
 
         if query and query.strip():
@@ -418,6 +457,9 @@ class Database:
         if status and status.strip():
             clauses.append("lower(s.status) = lower(?)")
             params.append(status.strip())
+        if favorite_only:
+            clauses.append("EXISTS (SELECT 1 FROM profile_favorites pf WHERE pf.series_id = s.id AND pf.profile_id = ?)")
+            params.append(profile_id)
 
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
@@ -455,12 +497,13 @@ class Database:
                 (SELECT COUNT(*) FROM exports e WHERE e.series_id = s.id) AS export_count,
                 (SELECT COALESCE(SUM(c.page_count), 0) FROM chapters c WHERE c.series_id = s.id) AS total_pages,
                 (SELECT COUNT(*) FROM profile_reading_progress rp WHERE rp.series_id = s.id AND rp.profile_id = ? AND rp.percent >= 99.0) AS read_chapters_count,
-                (SELECT COUNT(*) FROM profile_reading_progress rp WHERE rp.series_id = s.id AND rp.profile_id = ? AND rp.percent > 0.0) AS started_chapters_count
+                (SELECT COUNT(*) FROM profile_reading_progress rp WHERE rp.series_id = s.id AND rp.profile_id = ? AND rp.percent > 0.0) AS started_chapters_count,
+                EXISTS(SELECT 1 FROM profile_favorites pf WHERE pf.series_id = s.id AND pf.profile_id = ?) AS is_favorite
             FROM series s
             WHERE s.id = ?
         """
         with self.connect() as conn:
-            row = conn.execute(sql, (profile_id, profile_id, series_id)).fetchone()
+            row = conn.execute(sql, (profile_id, profile_id, profile_id, series_id)).fetchone()
             if not row:
                 return None
             cat_rows = conn.execute(
@@ -484,6 +527,9 @@ class Database:
             "anilist_id",
             "cover_path",
             "source_info",
+            "chapters_per_volume",
+            "expected_volumes",
+            "expected_chapters",
         }
         updates: list[str] = []
         params: list[Any] = []
@@ -520,6 +566,10 @@ class Database:
         row["categories"] = categories or []
         row["library_id"] = int(row.get("library_id") or 1)
         row["status"] = str(row.get("status") or "unknown")
+        row["is_favorite"] = bool(row.get("is_favorite", False))
+        row["chapters_per_volume"] = int(row.get("chapters_per_volume") or 8)
+        row["expected_volumes"] = int(row["expected_volumes"]) if row.get("expected_volumes") is not None else None
+        row["expected_chapters"] = int(row["expected_chapters"]) if row.get("expected_chapters") is not None else None
 
         ch_cnt = int(row.get("chapter_count") or 0)
         read_cnt = int(row.get("read_chapters_count") or 0)
@@ -1591,3 +1641,280 @@ class Database:
             "daily": [dict(r) for r in reversed(daily_rows)],
             "recent_history": [dict(r) for r in history_rows],
         }
+
+    # ---- v1.2: Chapter Edit, Tankōbon Volume Builder & Volume Covers ----
+
+    def update_chapter(
+        self,
+        chapter_id: int,
+        number: str | None = None,
+        title: str | None = None,
+        volume: str | None = None,
+        clear_volume: bool = False,
+    ) -> dict[str, Any] | None:
+        chap = self.get_chapter(chapter_id)
+        if not chap:
+            return None
+        updates: list[str] = []
+        params: list[Any] = []
+        if number is not None and number.strip():
+            updates.append("number = ?")
+            params.append(number.strip())
+        if title is not None:
+            updates.append("title = ?")
+            params.append(title.strip())
+        if clear_volume:
+            updates.append("volume = NULL")
+        elif volume is not None:
+            v = volume.strip()
+            updates.append("volume = ?")
+            params.append(v if v else None)
+        if updates:
+            params.append(chapter_id)
+            with self.connect() as conn:
+                conn.execute(f"UPDATE chapters SET {', '.join(updates)} WHERE id = ?", params)
+                conn.execute("UPDATE series SET updated_at = ? WHERE id = ?", (_utc_now(), chap["series_id"]))
+        return self.get_chapter(chapter_id)
+
+    def set_volume_cover(self, series_id: int, volume: str, cover_path: str) -> dict[str, Any]:
+        vol_key = volume.strip()
+        now = _utc_now()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO volume_covers (series_id, volume, cover_path, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(series_id, volume) DO UPDATE SET
+                    cover_path = excluded.cover_path,
+                    updated_at = excluded.updated_at
+                """,
+                (series_id, vol_key, cover_path, now),
+            )
+            conn.execute("UPDATE series SET updated_at = ? WHERE id = ?", (now, series_id))
+        return {"series_id": series_id, "volume": vol_key, "cover_path": cover_path, "updated_at": now}
+
+    def get_volume_cover(self, series_id: int, volume: str) -> dict[str, Any] | None:
+        vol_key = volume.strip()
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM volume_covers WHERE series_id = ? AND volume = ?",
+                (series_id, vol_key),
+            ).fetchone()
+            if not row and vol_key.isdigit():
+                # Fallback matching "1" vs "01"
+                alt = f"{int(vol_key):02d}" if len(vol_key) == 1 else str(int(vol_key))
+                row = conn.execute(
+                    "SELECT * FROM volume_covers WHERE series_id = ? AND volume = ?",
+                    (series_id, alt),
+                ).fetchone()
+        return dict(row) if row else None
+
+    def list_volume_covers(self, series_id: int) -> dict[str, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM volume_covers WHERE series_id = ?", (series_id,)).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            d = dict(r)
+            if d.get("cover_path") and Path(d["cover_path"]).exists():
+                out[str(d["volume"])] = d
+        return out
+
+    def auto_assign_volumes(
+        self,
+        series_id: int,
+        chapters_per_volume: int = 8,
+        start_volume: int = 1,
+        overwrite_existing: bool = True,
+    ) -> list[dict[str, Any]]:
+        chapters = self.list_chapters(series_id)
+        n = max(1, int(chapters_per_volume))
+        now = _utc_now()
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE series SET chapters_per_volume = ?, updated_at = ? WHERE id = ?",
+                (n, now, series_id),
+            )
+            for idx, ch in enumerate(chapters):
+                if not overwrite_existing and ch.get("volume"):
+                    continue
+                vol_num = start_volume + (idx // n)
+                vol_label = f"{vol_num:02d}"
+                conn.execute("UPDATE chapters SET volume = ? WHERE id = ?", (vol_label, int(ch["id"])))
+        return self.list_chapters(series_id)
+
+    def get_series_volumes(self, series_id: int) -> dict[str, Any] | None:
+        series = self.get_series(series_id)
+        if not series:
+            return None
+        chapters = self.list_chapters(series_id)
+        exports = self.list_exports(series_id=series_id)
+        vol_covers = self.list_volume_covers(series_id)
+        cpv = int(series.get("chapters_per_volume") or 8)
+
+        # Compute smart suggested chapters-per-volume if AniList expected_volumes & expected_chapters exist
+        suggested_cpv = cpv
+        exp_v = series.get("expected_volumes")
+        exp_c = series.get("expected_chapters")
+        if exp_v and exp_c and exp_v > 0 and exp_c >= exp_v:
+            suggested_cpv = max(1, min(30, round(exp_c / exp_v)))
+
+        exports_by_vol: dict[str, list[dict[str, Any]]] = {}
+        for e in exports:
+            v = str(e.get("volume") or "").strip()
+            if v:
+                exports_by_vol.setdefault(v, []).append(e)
+
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        unassigned: list[dict[str, Any]] = []
+        order: list[str] = []
+        for ch in chapters:
+            v = str(ch.get("volume") or "").strip()
+            if not v:
+                unassigned.append(ch)
+                continue
+            if v not in grouped:
+                grouped[v] = []
+                order.append(v)
+            grouped[v].append(ch)
+
+        def _vol_sort(v_label: str) -> tuple[float, str]:
+            try:
+                return (float(v_label), v_label)
+            except ValueError:
+                return (float("inf"), v_label.lower())
+
+        order.sort(key=_vol_sort)
+        volumes_out: list[dict[str, Any]] = []
+        for v_label in order:
+            ch_list = grouped[v_label]
+            first_num = ch_list[0]["number"]
+            last_num = ch_list[-1]["number"]
+            ch_range = f"Cap. {first_num}" if first_num == last_num else f"Caps. {first_num}–{last_num}"
+            ch_cnt = len(ch_list)
+            missing = max(0, cpv - ch_cnt)
+            has_custom = v_label in vol_covers
+            first_ch_id = int(ch_list[0]["id"])
+            cover_url = (
+                f"/api/series/{series_id}/volumes/{v_label}/cover?t={vol_covers[v_label]['updated_at']}"
+                if has_custom
+                else f"/api/chapters/{first_ch_id}/pages/0"
+            )
+            ready = exports_by_vol.get(v_label) or []
+            if not ready and v_label.isdigit():
+                alt = str(int(v_label)) if len(v_label) > 1 else f"{int(v_label):02d}"
+                ready = exports_by_vol.get(alt) or []
+            volumes_out.append(
+                {
+                    "volume": v_label,
+                    "title": f"{series['title']} - Vol. {v_label}",
+                    "chapter_range": ch_range,
+                    "chapter_count": ch_cnt,
+                    "target_chapters": cpv,
+                    "is_complete": ch_cnt >= cpv,
+                    "missing_to_close": missing,
+                    "fill_percent": min(100, round((ch_cnt / max(1, cpv)) * 100)),
+                    "page_count": sum(int(c.get("page_count") or 0) for c in ch_list),
+                    "size_bytes": sum(int(c.get("size_bytes") or 0) for c in ch_list),
+                    "has_custom_cover": has_custom,
+                    "cover_url": cover_url,
+                    "chapter_ids": [int(c["id"]) for c in ch_list],
+                    "chapters": ch_list,
+                    "ready_exports": ready,
+                }
+            )
+
+        return {
+            "series_id": series_id,
+            "series_title": series["title"],
+            "chapters_per_volume": cpv,
+            "suggested_chapters_per_volume": suggested_cpv,
+            "expected_volumes": exp_v,
+            "expected_chapters": exp_c,
+            "total_chapters": len(chapters),
+            "unassigned_count": len(unassigned),
+            "unassigned_chapters": unassigned,
+            "volumes": volumes_out,
+        }
+
+    # ---- v1.2: Per-Profile Favorites & Page Bookmarks ----
+
+    def set_series_favorite(self, series_id: int, favorite: bool = True, profile_id: int = 1) -> bool:
+        now = _utc_now()
+        with self.connect() as conn:
+            if favorite:
+                conn.execute(
+                    "INSERT OR IGNORE INTO profile_favorites (profile_id, series_id, created_at) VALUES (?, ?, ?)",
+                    (profile_id, series_id, now),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM profile_favorites WHERE profile_id = ? AND series_id = ?",
+                    (profile_id, series_id),
+                )
+        return favorite
+
+    def create_bookmark(
+        self,
+        series_id: int,
+        chapter_id: int,
+        page_index: int,
+        note: str = "",
+        profile_id: int = 1,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO bookmarks (profile_id, series_id, chapter_id, page_index, note, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (profile_id, series_id, chapter_id, max(0, int(page_index)), note.strip(), now),
+            )
+            bid = int(cur.lastrowid)
+        items = self.list_bookmarks(profile_id=profile_id, bookmark_id=bid)
+        return items[0]
+
+    def list_bookmarks(
+        self,
+        profile_id: int = 1,
+        series_id: int | None = None,
+        chapter_id: int | None = None,
+        bookmark_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        sql = """
+            SELECT
+                b.*, s.title AS series_title, s.cover_path,
+                c.number AS chapter_number
+            FROM bookmarks b
+            JOIN series s ON s.id = b.series_id
+            JOIN chapters c ON c.id = b.chapter_id
+            WHERE b.profile_id = ?
+        """
+        params: list[Any] = [profile_id]
+        if series_id is not None:
+            sql += " AND b.series_id = ?"
+            params.append(series_id)
+        if chapter_id is not None:
+            sql += " AND b.chapter_id = ?"
+            params.append(chapter_id)
+        if bookmark_id is not None:
+            sql += " AND b.id = ?"
+            params.append(bookmark_id)
+        sql += " ORDER BY b.created_at DESC, b.id DESC"
+        with self.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            cov = d.pop("cover_path", None)
+            d["has_cover"] = bool(cov and Path(cov).exists())
+            out.append(d)
+        return out
+
+    def delete_bookmark(self, bookmark_id: int, profile_id: int = 1) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM bookmarks WHERE id = ? AND profile_id = ?",
+                (bookmark_id, profile_id),
+            )
+            return cur.rowcount > 0

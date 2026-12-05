@@ -19,6 +19,12 @@ const DEFAULT_PREFS = {
 const state = {
   prefs: { ...DEFAULT_PREFS },
   filtersOpen: false,
+  selectMode: false,
+  selectedSeriesIds: new Set(),
+  activeVolumesData: null,
+  activeVolCoverTarget: null,
+  editingChapterId: null,
+  bookmarks: [],
   series: [],
   libraries: [],
   categories: [],
@@ -30,6 +36,7 @@ const state = {
     libraryId: null,
     categoryId: null,
     readStatus: "all",
+    favoriteOnly: false,
     status: "",
     sort: "updated_desc",
   },
@@ -220,6 +227,7 @@ $$("[data-subtab-group]").forEach((bar) => {
   bar.querySelectorAll("[data-subtab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       activateSubtab(group, btn.dataset.subtab);
+      if (btn.dataset.subtab === "lists-bookmarks") loadBookmarks();
       if (btn.dataset.subtab === "explore-opds") loadOpdsFeeds();
       if (btn.dataset.subtab === "explore-monitor") loadWatches();
       if (btn.dataset.subtab === "explore-repos") loadPluginRepos();
@@ -472,14 +480,96 @@ $("#btn-clear-filters").addEventListener("click", () => {
   state.filters.libraryId = null;
   state.filters.categoryId = null;
   state.filters.readStatus = "all";
+  state.filters.favoriteOnly = false;
   state.filters.status = "";
   state.filters.sort = "updated_desc";
   $("#filter-read-status").value = "all";
   $("#filter-series-status").value = "";
   $("#filter-sort").value = "updated_desc";
+  syncQuickShelfPills();
   renderFilterPills();
   updateFilterBadge();
   loadLibrary();
+});
+
+// ---- Quick Shelf Pills & Multi-Select Bulk Actions (v1.2) ----
+
+function syncQuickShelfPills() {
+  let active = "all";
+  if (state.filters.favoriteOnly) active = "favorites";
+  else if (state.filters.readStatus && state.filters.readStatus !== "all") active = state.filters.readStatus;
+  $$("[data-shelf]").forEach((b) => b.classList.toggle("active", b.dataset.shelf === active));
+}
+
+$$("[data-shelf]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const shelf = btn.dataset.shelf;
+    if (shelf === "all") {
+      state.filters.favoriteOnly = false;
+      state.filters.readStatus = "all";
+    } else if (shelf === "favorites") {
+      state.filters.favoriteOnly = true;
+      state.filters.readStatus = "all";
+    } else {
+      state.filters.favoriteOnly = false;
+      state.filters.readStatus = shelf;
+    }
+    $("#filter-read-status").value = state.filters.readStatus;
+    syncQuickShelfPills();
+    updateFilterBadge();
+    loadLibrary();
+  });
+});
+
+function updateBulkBar() {
+  const bar = $("#bulk-action-bar");
+  const count = state.selectedSeriesIds.size;
+  $("#btn-toggle-select-mode").textContent = state.selectMode ? "Sair da seleção" : "Selecionar várias";
+  if (!state.selectMode || count === 0) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  $("#bulk-count-label").textContent = `${count} selecionada(s)`;
+  const libSel = $("#bulk-library-select");
+  libSel.innerHTML = state.libraries.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join("");
+}
+
+function exitSelectMode() {
+  state.selectMode = false;
+  state.selectedSeriesIds.clear();
+  updateBulkBar();
+  renderLibraryGrid();
+}
+
+$("#btn-toggle-select-mode").addEventListener("click", () => {
+  state.selectMode = !state.selectMode;
+  if (!state.selectMode) state.selectedSeriesIds.clear();
+  updateBulkBar();
+  renderLibraryGrid();
+});
+$("#btn-bulk-cancel").addEventListener("click", exitSelectMode);
+
+async function runBulkAction(action, extra = {}) {
+  const ids = Array.from(state.selectedSeriesIds);
+  if (!ids.length) return;
+  if (action === "delete" && !confirm(`Excluir ${ids.length} série(s) selecionada(s) e todos os seus arquivos?`)) return;
+  try {
+    const res = await api("/api/series/bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ series_ids: ids, action, ...extra }),
+    });
+    toast(`Ação aplicada em ${res.affected} série(s)!`);
+    exitSelectMode();
+    await Promise.all([loadLibrariesAndCategories(), loadLibrary(), loadDashboard(), loadAllExports()]);
+  } catch (err) { toast(err.message, "error"); }
+}
+
+$$("[data-bulk-act]").forEach((btn) => btn.addEventListener("click", () => runBulkAction(btn.dataset.bulkAct)));
+$("#btn-bulk-move-lib").addEventListener("click", () => {
+  const lid = Number($("#bulk-library-select").value);
+  if (lid) runBulkAction("set_library", { library_id: lid });
 });
 
 // ---- Library ----
@@ -491,11 +581,13 @@ async function loadLibrary(query = null) {
   if (state.filters.libraryId) qs.set("library_id", String(state.filters.libraryId));
   if (state.filters.categoryId) qs.set("category_id", String(state.filters.categoryId));
   if (state.filters.readStatus && state.filters.readStatus !== "all") qs.set("read_status", state.filters.readStatus);
+  if (state.filters.favoriteOnly) qs.set("favorite_only", "true");
   if (state.filters.status) qs.set("status", state.filters.status);
   if (state.filters.sort) qs.set("sort", state.filters.sort);
   const url = qs.toString() ? `/api/series?${qs.toString()}` : "/api/series";
   state.series = await api(url);
   $("#nav-series-count").textContent = state.series.length;
+  syncQuickShelfPills();
   renderLibraryGrid();
   populateSeriesSelects();
 }
@@ -513,11 +605,16 @@ function renderLibraryGrid() {
 
   grid.innerHTML = state.series
     .map((s) => {
+      const isSelected = state.selectedSeriesIds.has(s.id);
       const coverUrl = `/api/series/${s.id}/cover?t=${encodeURIComponent(s.updated_at)}`;
+      const zoomOrCheck = state.selectMode
+        ? `<div class="series-select-check">${isSelected ? "✓" : ""}</div>`
+        : s.has_cover
+        ? `<button type="button" class="cover-zoom-btn" data-zoom-src="${coverUrl}" data-zoom-title="${esc(s.title)}" data-zoom-sub="${esc(s.author || s.language)} • ${s.chapter_count} cap" title="Ampliar capa">${ZOOM_SVG}</button>`
+        : "";
       const cover = s.has_cover
-        ? `<img src="${coverUrl}" alt="${esc(s.title)}" loading="lazy" />
-           <button type="button" class="cover-zoom-btn" data-zoom-src="${coverUrl}" data-zoom-title="${esc(s.title)}" data-zoom-sub="${esc(s.author || s.language)} • ${s.chapter_count} cap" title="Ampliar capa">${ZOOM_SVG}</button>`
-        : `<div class="cover-placeholder">${esc(s.title)}</div>`;
+        ? `<img src="${coverUrl}" alt="${esc(s.title)}" loading="lazy" />${zoomOrCheck}`
+        : `<div class="cover-placeholder">${esc(s.title)}</div>${zoomOrCheck}`;
       const readPct = s.chapter_count > 0 ? Math.round(((s.read_chapters_count || 0) / s.chapter_count) * 100) : 0;
       const readPill =
         s.read_status === "completed"
@@ -525,12 +622,14 @@ function renderLibraryGrid() {
           : s.read_status === "reading"
           ? `<span class="cover-read-badge reading">${s.read_chapters_count > 0 ? `${s.read_chapters_count}/${s.chapter_count} lidos` : "Lendo"}</span>`
           : "";
+      const favStar = s.is_favorite ? `<span class="cover-fav-star" title="Favorito">&#9733;</span>` : "";
       return `
-        <article class="series-card" data-series-id="${s.id}">
+        <article class="series-card ${isSelected ? "selected" : ""}" data-series-id="${s.id}">
           <div class="series-cover">
             ${cover}
             <span class="cover-badge">${s.chapter_count} cap • ${s.reading_direction.toUpperCase()}</span>
             ${readPill}
+            ${favStar}
           </div>
           <div class="series-info">
             <div class="series-title" title="${esc(s.title)}">${esc(s.title)}</div>
@@ -542,20 +641,34 @@ function renderLibraryGrid() {
     .join("");
 
   grid.querySelectorAll(".series-card").forEach((card) => {
-    card.addEventListener("click", () => openSeriesDetail(Number(card.dataset.seriesId)));
+    card.addEventListener("click", () => {
+      const sid = Number(card.dataset.seriesId);
+      if (state.selectMode) {
+        if (state.selectedSeriesIds.has(sid)) state.selectedSeriesIds.delete(sid);
+        else state.selectedSeriesIds.add(sid);
+        updateBulkBar();
+        renderLibraryGrid();
+      } else {
+        openSeriesDetail(sid);
+      }
+    });
   });
 }
 
 async function openSeriesDetail(seriesId) {
-  const [detail, progressList] = await Promise.all([
+  const [detail, progressList, volData] = await Promise.all([
     api(`/api/series/${seriesId}`),
     api(`/api/progress/${seriesId}`).catch(() => []),
+    api(`/api/series/${seriesId}/volumes`).catch(() => null),
   ]);
   state.activeSeries = detail;
+  state.activeVolumesData = volData;
   state.activeProgressMap = {};
   for (const p of progressList) state.activeProgressMap[p.chapter_id] = p;
 
   $("#dashboard-strip").classList.add("hidden");
+  $("#quick-shelf-bar").classList.add("hidden");
+  $("#bulk-action-bar").classList.add("hidden");
   $("#library-filters-bar").classList.add("hidden");
   $("#library-grid").classList.add("hidden");
   $("#library-empty").classList.add("hidden");
@@ -563,6 +676,10 @@ async function openSeriesDetail(seriesId) {
   $("#series-health-panel").classList.add("hidden");
 
   $("#detail-title").textContent = detail.title;
+  const favBtn = $("#btn-detail-favorite");
+  favBtn.classList.toggle("btn-fav-active", !!detail.is_favorite);
+  favBtn.innerHTML = detail.is_favorite ? "&#9733; Favorito" : "&#9734; Favoritar";
+
   const libObj = state.libraries.find((l) => l.id === detail.library_id);
   const statusLabels = { ongoing: "Em andamento", completed: "Finalizado", hiatus: "Hiato", unknown: "" };
   $("#detail-submeta").textContent = [
@@ -577,7 +694,7 @@ async function openSeriesDetail(seriesId) {
     .filter(Boolean)
     .join(" • ");
   $("#detail-desc").textContent =
-    detail.description || "Sem sinopse. Use 'Editar Metadados / Capa' ou 'Enriquecer AniList' para preencher.";
+    detail.description || "Sem sinopse. Use 'Editar' ou 'AniList' para preencher os dados da obra.";
 
   const catChips = (detail.categories || [])
     .map((cid) => state.categories.find((c) => c.id === cid))
@@ -587,8 +704,45 @@ async function openSeriesDetail(seriesId) {
   $("#detail-categories").innerHTML = catChips;
   $("#detail-tags").innerHTML = (detail.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("");
 
+  // Hero Primary Continue / Start CTA + Reading Time Estimate
+  const contBtn = $("#btn-detail-continue-read");
+  const etaEl = $("#detail-read-eta");
+  if (!detail.chapters.length) {
+    contBtn.disabled = true;
+    contBtn.textContent = "Sem capítulos ainda";
+    etaEl.textContent = "";
+  } else {
+    contBtn.disabled = false;
+    let targetCh = null;
+    let targetProg = null;
+    const inProgress = progressList.find((p) => p.percent > 0 && p.percent < 99);
+    if (inProgress) {
+      targetCh = detail.chapters.find((c) => c.id === inProgress.chapter_id);
+      targetProg = inProgress;
+    }
+    if (!targetCh) {
+      targetCh = detail.chapters.find((c) => !(state.activeProgressMap[c.id]?.percent >= 99)) || detail.chapters[0];
+      targetProg = state.activeProgressMap[targetCh.id] || null;
+    }
+    contBtn.dataset.jumpChId = String(targetCh.id);
+    contBtn.dataset.jumpChLabel = `${detail.title} — Cap. ${targetCh.number}`;
+    contBtn.textContent = targetProg && targetProg.percent > 0 && targetProg.percent < 99
+      ? `▶ Continuar — Cap. ${targetCh.number} (${Math.round(targetProg.percent)}%)`
+      : `▶ Começar — Cap. ${targetCh.number}`;
+
+    let remainingPages = 0;
+    for (const c of detail.chapters) {
+      const p = state.activeProgressMap[c.id];
+      if (!p) remainingPages += c.page_count;
+      else if (p.percent < 99) remainingPages += Math.max(0, c.page_count - (p.page_index + 1));
+    }
+    etaEl.textContent = remainingPages > 0
+      ? `~${Math.max(1, Math.round(remainingPages / 2.5))} min restantes (${remainingPages} págs)`
+      : "Série concluída ✓";
+  }
+
   $("#btn-detail-toggle-read").textContent =
-    detail.read_status === "completed" ? "Marcar Série Não Lida" : "Marcar Série Lida";
+    detail.read_status === "completed" ? "Marcar Não Lida" : "Marcar Lida";
 
   const detailCoverEl = $("#detail-cover");
   detailCoverEl.classList.toggle("has-zoom", !!detail.has_cover);
@@ -599,6 +753,9 @@ async function openSeriesDetail(seriesId) {
     detailCoverEl.innerHTML = `<div class="cover-placeholder">${esc(detail.title)}</div>`;
   }
 
+  // Render Tankōbon Volumes Tab
+  renderSeriesVolumes(volData);
+
   $("#detail-ch-count").textContent = detail.chapters.length;
   $("#detail-chapters-list").innerHTML = detail.chapters.length
     ? detail.chapters
@@ -608,17 +765,19 @@ async function openSeriesDetail(seriesId) {
           const progBadge = prog
             ? `<span class="tag ${isRead ? "tag-ok" : "tag-accent"}">${isRead ? "Lido" : `${Math.round(prog.percent)}%`}</span>`
             : "";
+          const volBadge = ch.volume ? `<span class="tag">Vol. ${esc(ch.volume)}</span>` : "";
           return `
             <div class="list-item">
               <div class="list-item-main">
-                <div class="list-item-title">Cap. ${esc(ch.number)} ${ch.title ? `— ${esc(ch.title)}` : ""} ${progBadge}</div>
+                <div class="list-item-title">${volBadge} Cap. ${esc(ch.number)} ${ch.title ? `— ${esc(ch.title)}` : ""} ${progBadge}</div>
                 <div class="list-item-sub">${ch.page_count} págs • ${formatBytes(ch.size_bytes)} • fonte: ${esc(ch.source_name)}</div>
               </div>
               <div class="btn-group">
                 <button class="btn btn-primary btn-xs" data-read-ch="${ch.id}" data-read-name="${esc(detail.title)} — Cap. ${esc(ch.number)}">Ler</button>
                 <button class="btn btn-ghost btn-xs" data-toggle-ch-read="${ch.id}" data-ch-is-read="${isRead ? "1" : "0"}" title="Alternar lido/não lido">${isRead ? "Desmarcar" : "Lido"}</button>
-                <button class="btn btn-ghost btn-xs" data-cover-ch="${ch.id}" title="Definir página 1 deste capítulo como capa da série">Capa</button>
-                <button class="btn btn-secondary btn-xs" data-edit-ch="${ch.id}" data-edit-name="Cap. ${esc(ch.number)}">Editar</button>
+                <button class="btn btn-ghost btn-xs" data-edit-ch-meta="${ch.id}" title="Editar número, título ou volume">Info</button>
+                <button class="btn btn-ghost btn-xs" data-cover-ch="${ch.id}" title="Usar página 1 como capa da série">Capa</button>
+                <button class="btn btn-secondary btn-xs" data-edit-ch="${ch.id}" data-edit-name="Cap. ${esc(ch.number)}">Páginas</button>
                 <a class="btn btn-ghost btn-xs" href="/opds/download/chapter/${ch.id}">CBZ</a>
                 <button class="btn btn-danger btn-xs" data-del-ch="${ch.id}">&times;</button>
               </div>
@@ -630,10 +789,220 @@ async function openSeriesDetail(seriesId) {
   $("#detail-exp-count").textContent = detail.exports.length;
   $("#detail-exports-list").innerHTML = detail.exports.length
     ? detail.exports.map(renderExportRow).join("")
-    : `<p class="muted small">Nenhuma exportação criada para esta série. Clique em "Estúdio E-Ink / Volumes".</p>`;
+    : `<p class="muted small">Nenhum arquivo pronto ainda. Gere volumes na aba "Volumes" ou no "Estúdio E-Ink".</p>`;
 
   bindChapterAndExportButtons();
 }
+
+function renderSeriesVolumes(volData) {
+  const grid = $("#detail-volumes-grid");
+  const banner = $("#vol-unassigned-banner");
+  const hint = $("#vol-suggestion-hint");
+  if (!volData) {
+    $("#detail-vol-count").textContent = "0";
+    grid.innerHTML = "";
+    banner.classList.add("hidden");
+    return;
+  }
+
+  $("#detail-vol-count").textContent = String(volData.volumes.length);
+  $("#vol-cpv-input").value = volData.chapters_per_volume || 8;
+  hint.textContent = volData.expected_volumes
+    ? `Sugestão da obra: ~${volData.suggested_chapters_per_volume} caps/vol (${volData.expected_volumes} vols publicados)`
+    : "";
+
+  if (volData.unassigned_count > 0) {
+    banner.classList.remove("hidden");
+    banner.textContent = `${volData.unassigned_count} capítulo(s) ainda sem volume atribuído. Ajuste "Capítulos por volume" e clique em "Organizar Volumes" para agrupar automaticamente.`;
+  } else {
+    banner.classList.add("hidden");
+  }
+
+  if (!volData.volumes.length) {
+    grid.innerHTML = `<p class="muted small">Nenhum volume organizado ainda. Defina quantos capítulos fecham um volume acima e clique em <strong>Organizar Volumes</strong>.</p>`;
+    return;
+  }
+
+  grid.innerHTML = volData.volumes
+    .map((v) => {
+      const readyExp = v.ready_exports && v.ready_exports.length ? v.ready_exports[0] : null;
+      const statusPill = v.is_complete
+        ? `<span class="volume-status-pill complete">Fechado (${v.chapter_count}/${v.target_chapters})</span>`
+        : `<span class="volume-status-pill">Faltam ${v.missing_to_close} cap(s)</span>`;
+      const expPill = readyExp ? `<span class="volume-export-pill">${esc(readyExp.format.toUpperCase())} pronto</span>` : "";
+      const primaryBtn = readyExp
+        ? `<a class="btn btn-primary btn-xs grow-1" href="/api/exports/${readyExp.id}/download">Baixar ${esc(readyExp.format.toUpperCase())}</a>
+           <button type="button" class="btn btn-ghost btn-xs" data-vol-export="${esc(v.volume)}" title="Regerar arquivo deste volume">&#8635;</button>`
+        : `<button type="button" class="btn btn-primary btn-xs grow-1" data-vol-export="${esc(v.volume)}">Gerar Arquivo</button>`;
+      return `
+        <div class="volume-card">
+          <div class="volume-cover" data-zoom-src="${esc(v.cover_url)}" data-zoom-title="${esc(v.title)}" data-zoom-sub="${esc(v.chapter_range)} • ${v.page_count} págs">
+            <img src="${esc(v.cover_url)}" alt="${esc(v.title)}" loading="lazy" />
+            ${statusPill}
+            ${expPill}
+          </div>
+          <div class="volume-body">
+            <div class="row-between">
+              <strong>Vol. ${esc(v.volume)}</strong>
+              <span class="small muted">${esc(v.chapter_range)}</span>
+            </div>
+            <div class="small muted">${v.page_count} págs • ${formatBytes(v.size_bytes)}</div>
+            <div class="progress-track" style="height:4px;"><div class="progress-fill" style="width:${v.fill_percent}%"></div></div>
+            <div class="volume-actions">
+              ${primaryBtn}
+              <button type="button" class="btn btn-secondary btn-xs" data-vol-cover="${esc(v.volume)}" title="Definir capa personalizada deste volume">Capa</button>
+            </div>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  $$("[data-vol-export]").forEach((b) => {
+    b.onclick = async () => {
+      if (!state.activeSeries) return;
+      const vol = b.dataset.volExport;
+      try {
+        const job = await api(`/api/series/${state.activeSeries.id}/volumes/${encodeURIComponent(vol)}/export`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            output_format: state.prefs.converter_default_format || "cbz",
+            preset_id: state.prefs.converter_default_preset || "koreader",
+          }),
+        });
+        toast(`Gerando Vol. ${vol} em segundo plano!`);
+        await loadJobs();
+        startJobPolling();
+      } catch (err) { toast(err.message, "error"); }
+    };
+  });
+
+  $$("[data-vol-cover]").forEach((b) => {
+    b.onclick = () => openVolumeCoverModal(b.dataset.volCover);
+  });
+}
+
+function openVolumeCoverModal(volLabel) {
+  if (!state.activeVolumesData) return;
+  const volObj = state.activeVolumesData.volumes.find((v) => v.volume === volLabel);
+  if (!volObj) return;
+  state.activeVolCoverTarget = volLabel;
+  $("#vol-cover-modal-title").textContent = `Capa — Vol. ${volLabel}`;
+  $("#vol-cover-file").value = "";
+  $("#vol-cover-page-idx").value = "1";
+  $("#vol-cover-chapter-select").innerHTML = (volObj.chapters || [])
+    .map((c) => `<option value="${c.id}">Cap. ${esc(c.number)} (${c.page_count} págs)</option>`)
+    .join("");
+  openModal("modal-volume-cover");
+}
+
+$("#btn-vol-auto-assign").addEventListener("click", async () => {
+  if (!state.activeSeries) return;
+  const cpv = Math.max(1, Number($("#vol-cpv-input").value) || 8);
+  try {
+    await api(`/api/series/${state.activeSeries.id}/volumes/auto-assign`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chapters_per_volume: cpv, start_volume: 1, overwrite_existing: true }),
+    });
+    toast(`Volumes organizados (${cpv} capítulos por volume)!`);
+    await openSeriesDetail(state.activeSeries.id);
+  } catch (err) { toast(err.message, "error"); }
+});
+
+async function exportVolumesBulk(onlyComplete) {
+  if (!state.activeSeries) return;
+  try {
+    const res = await api(`/api/series/${state.activeSeries.id}/volumes/export-all`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        output_format: state.prefs.converter_default_format || "cbz",
+        preset_id: state.prefs.converter_default_preset || "koreader",
+        only_complete: onlyComplete,
+      }),
+    });
+    toast(`${res.enqueued_count} volume(s) enfileirado(s) para geração!`);
+    await loadJobs();
+    startJobPolling();
+  } catch (err) { toast(err.message, "error"); }
+}
+
+$("#btn-vol-export-complete").addEventListener("click", () => exportVolumesBulk(true));
+$("#btn-vol-export-all").addEventListener("click", () => exportVolumesBulk(false));
+
+$("#btn-vol-cover-upload").addEventListener("click", async () => {
+  if (!state.activeSeries || !state.activeVolCoverTarget) return;
+  const file = $("#vol-cover-file").files[0];
+  if (!file) { toast("Escolha uma imagem primeiro.", "error"); return; }
+  const fd = new FormData();
+  fd.append("file", file);
+  try {
+    await api(`/api/series/${state.activeSeries.id}/volumes/${encodeURIComponent(state.activeVolCoverTarget)}/cover/upload`, {
+      method: "POST",
+      body: fd,
+    });
+    toast(`Capa do Vol. ${state.activeVolCoverTarget} atualizada!`);
+    closeModal("modal-volume-cover");
+    await openSeriesDetail(state.activeSeries.id);
+  } catch (err) { toast(err.message, "error"); }
+});
+
+$("#btn-vol-cover-from-page").addEventListener("click", async () => {
+  if (!state.activeSeries || !state.activeVolCoverTarget) return;
+  const chapterId = Number($("#vol-cover-chapter-select").value);
+  const pageIdx = Math.max(0, (Number($("#vol-cover-page-idx").value) || 1) - 1);
+  if (!chapterId) return;
+  try {
+    await api(`/api/series/${state.activeSeries.id}/volumes/${encodeURIComponent(state.activeVolCoverTarget)}/cover/from-page`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chapter_id: chapterId, page_index: pageIdx }),
+    });
+    toast(`Capa do Vol. ${state.activeVolCoverTarget} definida!`);
+    closeModal("modal-volume-cover");
+    await openSeriesDetail(state.activeSeries.id);
+  } catch (err) { toast(err.message, "error"); }
+});
+
+$("#btn-detail-favorite").addEventListener("click", async () => {
+  if (!state.activeSeries) return;
+  const nextFav = !state.activeSeries.is_favorite;
+  await api(`/api/series/${state.activeSeries.id}/favorite`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ favorite: nextFav }),
+  });
+  toast(nextFav ? "Adicionada aos Favoritos ★" : "Removida dos Favoritos.");
+  await Promise.all([openSeriesDetail(state.activeSeries.id), loadLibrary()]);
+});
+
+$("#btn-detail-continue-read").addEventListener("click", () => {
+  const btn = $("#btn-detail-continue-read");
+  const chId = Number(btn.dataset.jumpChId);
+  if (!state.activeSeries || !chId) return;
+  openWebReader(state.activeSeries.id, chId, btn.dataset.jumpChLabel || state.activeSeries.title);
+});
+
+$("#btn-save-chapter-meta").addEventListener("click", async () => {
+  if (!state.editingChapterId) return;
+  const volRaw = $("#edit-ch-volume").value.trim();
+  try {
+    await api(`/api/chapters/${state.editingChapterId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        number: $("#edit-ch-number").value.trim() || undefined,
+        title: $("#edit-ch-title").value.trim(),
+        volume: volRaw || null,
+        clear_volume: !volRaw,
+      }),
+    });
+    toast("Capítulo atualizado!");
+    closeModal("modal-edit-chapter");
+    if (state.activeSeries) await openSeriesDetail(state.activeSeries.id);
+  } catch (err) { toast(err.message, "error"); }
+});
 
 function renderExportRow(e) {
   const saveBadge =
@@ -689,6 +1058,18 @@ function bindChapterAndExportButtons() {
         await openSeriesDetail(state.activeSeries.id);
         loadLibrary();
       } catch (err) { toast(err.message, "error"); }
+    };
+  });
+  $$("[data-edit-ch-meta]").forEach((b) => {
+    b.onclick = () => {
+      if (!state.activeSeries) return;
+      const ch = state.activeSeries.chapters.find((c) => c.id === Number(b.dataset.editChMeta));
+      if (!ch) return;
+      state.editingChapterId = ch.id;
+      $("#edit-ch-number").value = ch.number || "";
+      $("#edit-ch-volume").value = ch.volume || "";
+      $("#edit-ch-title").value = ch.title || "";
+      openModal("modal-edit-chapter");
     };
   });
   $$("[data-edit-ch]").forEach((b) => {
@@ -893,6 +1274,7 @@ $("#btn-back-library").addEventListener("click", () => {
   state.activeSeries = null;
   $("#series-detail").classList.add("hidden");
   $("#dashboard-strip").classList.remove("hidden");
+  $("#quick-shelf-bar").classList.remove("hidden");
   $("#library-filters-bar").classList.toggle("hidden", !state.filtersOpen);
   $("#library-grid").classList.remove("hidden");
   renderLibraryGrid();
@@ -907,6 +1289,7 @@ $("#btn-detail-delete").addEventListener("click", async () => {
   state.activeSeries = null;
   $("#series-detail").classList.add("hidden");
   $("#dashboard-strip").classList.remove("hidden");
+  $("#quick-shelf-bar").classList.remove("hidden");
   $("#library-filters-bar").classList.toggle("hidden", !state.filtersOpen);
   $("#library-grid").classList.remove("hidden");
   await Promise.all([loadLibrariesAndCategories(), loadLibrary(), loadAllExports(), loadDashboard()]);
@@ -1063,7 +1446,49 @@ $("#btn-confirm-add-list").addEventListener("click", async () => {
 // ---- Reading Lists, Recent Updates & Stats View ----
 
 async function loadListsView() {
-  await Promise.all([loadReadingLists(), loadRecentUpdates(), loadReadingStats()]);
+  await Promise.all([loadReadingLists(), loadBookmarks(), loadRecentUpdates(), loadReadingStats()]);
+}
+
+async function loadBookmarks() {
+  state.bookmarks = await api("/api/bookmarks");
+  const el = $("#bookmarks-list");
+  if (!el) return;
+  if (!state.bookmarks.length) {
+    el.innerHTML = `<p class="small muted">Nenhuma página marcada ainda. Abra qualquer capítulo no Leitor Web e clique em &#128278; (ou pressione <code>B</code>).</p>`;
+    return;
+  }
+  el.innerHTML = state.bookmarks
+    .map(
+      (b) => `
+      <div class="list-item">
+        ${b.has_cover ? `<img class="opds-thumb zoomable-thumb" style="width:42px;height:60px;" src="/api/series/${b.series_id}/cover" data-zoom-src="/api/series/${b.series_id}/cover" data-zoom-title="${esc(b.series_title)}" data-zoom-sub="Cap. ${esc(b.chapter_number)} • Pág. ${b.page_index + 1}" title="Ampliar capa" alt="" />` : ""}
+        <div class="list-item-main">
+          <div class="list-item-title">${esc(b.series_title)} — Cap. ${esc(b.chapter_number)} <span class="tag tag-accent">Pág. ${b.page_index + 1}</span></div>
+          <div class="list-item-sub">${esc(b.note || "Sem anotação")} • ${new Date(b.created_at).toLocaleString()}</div>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-primary btn-xs" data-bm-open="${b.series_id}:${b.chapter_id}:${b.page_index}" data-bm-label="${esc(b.series_title)} — Cap. ${esc(b.chapter_number)}">Abrir</button>
+          <button class="btn btn-danger btn-xs" data-bm-del="${b.id}">&times;</button>
+        </div>
+      </div>`
+    )
+    .join("");
+
+  $$("[data-bm-open]").forEach((btn) => {
+    btn.onclick = async () => {
+      const [sid, cid, pidx] = btn.dataset.bmOpen.split(":").map(Number);
+      switchView("library");
+      await openSeriesDetail(sid);
+      openWebReader(sid, cid, btn.dataset.bmLabel, pidx);
+    };
+  });
+  $$("[data-bm-del]").forEach((btn) => {
+    btn.onclick = async () => {
+      await api(`/api/bookmarks/${btn.dataset.bmDel}`, { method: "DELETE" });
+      toast("Marcador removido");
+      loadBookmarks();
+    };
+  });
 }
 
 $("#btn-refresh-lists-view").addEventListener("click", loadListsView);
@@ -1509,6 +1934,8 @@ async function runAnilistSearch() {
               description: chosen.description,
               genres: chosen.genres,
               cover_url: chosen.cover_url,
+              volumes: chosen.volumes,
+              chapters: chosen.chapters,
             }),
           });
           toast("Metadados e capa aplicados!");
@@ -1529,7 +1956,7 @@ async function runAnilistSearch() {
 
 // ---- Full Web Manga Reader Pro (RTL / LTR / Double / Webtoon / Guided Panel View + Chapters + Scrubber + Fit/Filters) ----
 
-async function openWebReader(seriesId, chapterId, titleLabel) {
+async function openWebReader(seriesId, chapterId, titleLabel, startPageIndex = null) {
   let chapters = state.activeSeries && state.activeSeries.id === seriesId ? state.activeSeries.chapters : [];
   let seriesTitle = state.activeSeries && state.activeSeries.id === seriesId ? state.activeSeries.title : "";
   if (!chapters.length) {
@@ -1543,13 +1970,19 @@ async function openWebReader(seriesId, chapterId, titleLabel) {
   if (!data.pages.length) { toast("Capítulo sem páginas.", "error"); return; }
 
   const saved = state.activeProgressMap[chapterId];
+  const initialIdx =
+    startPageIndex !== null && startPageIndex !== undefined
+      ? Math.max(0, Math.min(startPageIndex, data.pages.length - 1))
+      : saved
+      ? Math.min(saved.page_index, data.pages.length - 1)
+      : 0;
   state.reader = {
     seriesId,
     seriesTitle,
     chapters,
     chapterId,
     pages: data.pages,
-    index: saved ? Math.min(saved.page_index, data.pages.length - 1) : 0,
+    index: initialIdx,
     mode: saved?.mode || state.prefs.reader_default_mode || state.activeSeries?.reading_direction || "rtl",
     fit: state.prefs.reader_default_fit || "fit-height",
     filter: state.prefs.reader_default_filter || "none",
@@ -1563,6 +1996,17 @@ async function openWebReader(seriesId, chapterId, titleLabel) {
   updateReaderChapterButtons();
   openModal("modal-reader");
   renderReaderView();
+}
+
+function preloadNextPages() {
+  const r = state.reader;
+  for (const offset of [1, 2]) {
+    const next = r.pages[r.index + offset];
+    if (next && next.url) {
+      const img = new Image();
+      img.src = next.url;
+    }
+  }
 }
 
 function updateReaderChapterButtons() {
@@ -1696,6 +2140,7 @@ function renderReaderView() {
   $("#reader-subtitle").textContent = r.mode === "rtl" ? "Mangá RTL: seta ← avança, seta → volta" : "Ocidental LTR: seta → avança, seta ← volta";
   stage.innerHTML = `<img class="reader-single" src="${page.url}" alt="Página ${r.index + 1}" />`;
   stage.scrollTop = 0;
+  preloadNextPages();
   persistReaderProgress();
 }
 
@@ -1767,6 +2212,30 @@ $("#btn-reader-prev-ch").addEventListener("click", () => switchReaderChapter(-1)
 $("#btn-reader-next-ch").addEventListener("click", () => switchReaderChapter(1));
 $("#btn-reader-prev").addEventListener("click", () => stepReader(state.reader.mode === "ltr" ? -1 : 1));
 $("#btn-reader-next").addEventListener("click", () => stepReader(state.reader.mode === "ltr" ? 1 : -1));
+$("#btn-reader-bookmark").addEventListener("click", async () => {
+  const r = state.reader;
+  if (!r.seriesId || !r.chapterId) return;
+  const note = prompt(`Salvar marcador na Página ${r.index + 1} — anotação opcional:`, "");
+  if (note === null) return;
+  try {
+    await api("/api/bookmarks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        series_id: r.seriesId,
+        chapter_id: r.chapterId,
+        page_index: r.index,
+        note: note.trim(),
+      }),
+    });
+    toast(`Página ${r.index + 1} salva nos Marcadores!`);
+  } catch (err) { toast(err.message, "error"); }
+});
+$("#btn-reader-fullscreen").addEventListener("click", () => {
+  const el = $("#modal-reader").querySelector(".modal-reader");
+  if (!document.fullscreenElement) el.requestFullscreen?.().catch(() => {});
+  else document.exitFullscreen?.().catch(() => {});
+});
 $("#reader-stage").addEventListener("click", (e) => {
   if (state.reader.mode === "webtoon") return;
   const rect = e.currentTarget.getBoundingClientRect();
@@ -1779,7 +2248,10 @@ document.addEventListener("keydown", (e) => {
   if ($("#modal-reader").classList.contains("hidden")) return;
   if (e.key === "ArrowLeft") $("#btn-reader-prev").click();
   if (e.key === "ArrowRight") $("#btn-reader-next").click();
+  if (e.key.toLowerCase() === "f") $("#btn-reader-fullscreen").click();
+  if (e.key.toLowerCase() === "b") $("#btn-reader-bookmark").click();
   if (e.key === "Escape") {
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     closeModal("modal-reader");
     if (state.activeSeries) openSeriesDetail(state.activeSeries.id);
     loadDashboard();
@@ -2176,6 +2648,7 @@ function startJobPolling() {
       clearInterval(state.jobPoller);
       state.jobPoller = null;
       await Promise.all([loadAllExports(), loadLibrariesAndCategories(), loadLibrary(), loadDashboard(), loadWatches()]);
+      if (state.activeSeries) await openSeriesDetail(state.activeSeries.id);
       toast("Tarefa da fila concluída!");
     }
   }, 900);

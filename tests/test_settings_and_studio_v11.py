@@ -65,7 +65,7 @@ def test_user_settings_persistence_reset_validation_and_studio_assets(tmp_path: 
 
         # System info endpoint
         sys_info = client.get("/api/settings/system").json()
-        assert sys_info["version"] == "1.1.0"
+        assert sys_info["version"] == "1.2.0"
         assert sys_info["libraries_count"] >= 1
         assert sys_info["profiles_count"] >= 1
 

@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3B82F6?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/FastAPI-100%25%20Local-059669?style=flat-square&logo=fastapi&logoColor=white)](src/komahub/main.py)
-[![Tests](https://img.shields.io/badge/pytest-24%20passed-F97316?style=flat-square)](#-testes-automatizados)
+[![Tests](https://img.shields.io/badge/pytest-26%20passed-F97316?style=flat-square)](#-testes-automatizados)
 [![KOReader Ready](https://img.shields.io/badge/OPDS--PSE%201.1%20%7C%20kosync-ready-6366F1?style=flat-square)](#-koreader-zero-atrito-2-min)
 
 [Galeria Visual](#-galeria-visual--ink--studio) • [Comparativo](#-komahub-vs-ferramentas-separadas) • [Recursos](#-principais-recursos) • [Instalação Rápida](#-instalação-rápida) • [KOReader](#-koreader-zero-atrito-2-min) • [SDK de Plugins](#-sdk-de-plugins-python--cli-json-rpc) • [Arquitetura](#%EF%B8%8F-arquitetura) • [Testes](#-testes-automatizados)
@@ -52,10 +52,11 @@ Interface redesenhada com o **KomaHub Ink & Studio Design System** (inspirado em
 
 Em vez de manter 3 ou 4 ferramentas separadas (servidor de biblioteca + conversor KCC + servidor `kosync` + scripts de organização), o **KomaHub** unifica o fluxo completo em um único app Python leve:
 
-| Recurso | **KomaHub v1.1** | Servidor Biblioteca Tradicional | Conversor Desktop (ex. KCC) |
+| Recurso | **KomaHub v1.2** | Servidor Biblioteca Tradicional | Conversor Desktop (ex. KCC) |
 | :--- | :---: | :---: | :---: |
 | Licença & Privacidade | **MIT · 100% Local · Zero Telemetria** | Varia | Open Source |
-| Multi-Bibliotecas, Categorias, Listas Ordenadas & Perfis | **✅ Nativo** | ✅ Sim | ❌ Não |
+| Multi-Bibliotecas, Categorias, Listas Ordenadas, **Favoritos & Perfis** | **✅ Nativo** | ✅ Sim | ❌ Não |
+| **Construtor de Volumes (Tankōbon) com Capa por Volume** + status de fechamento | **✅ Nativo (injeta capa no CBZ/KEPUB/EPUB/PDF)** | ❌ Não | ❌ Manual |
 | Motor **E-Ink Pro** (Smart Color Kaleido 3, 4-bit Carta, Anti-Moiré, Auto-Levels) | **✅ Nativo + Preview Antes/Depois** | ❌ Não | ⚠️ Sem preview web |
 | Exportação **KEPUB nativo** (Kobo) + **Auto-Split 180 MB** (Kindle) | **✅ Nativo** | ❌ Não | ⚠️ Parcial |
 | **OPDS Dinâmico Sob Demanda** (`/opds/preset/{id}` com cache) | **✅ Sim (sem converter no PC antes)** | ❌ Apenas arquivo bruto | ❌ Não |
@@ -69,7 +70,9 @@ Em vez de manter 3 ou 4 ferramentas separadas (servidor de biblioteca + converso
 
 ## ✨ Principais recursos
 
-### 1. Biblioteca Inteligente, Multi-Perfil & Curadoria
+### 1. Biblioteca Inteligente, Volumes Tankōbon, Multi-Perfil & Curadoria
+- **Construtor Inteligente de Volumes com Capa por Volume:** veja quantos capítulos fecham cada volume (com sugestão automática via AniList), acompanhe volumes completos vs. em andamento, defina **capa própria em cada volume** (upload ou página do capítulo) e gere arquivos por volume em 1 clique — com a capa do volume embutida automaticamente como capa oficial do CBZ, KEPUB, EPUB e PDF.
+- **Prateleiras Rápidas, Favoritos (★) & Seleção em Massa:** filtre a Biblioteca em 1 clique (`Todas | ★ Favoritos | Lendo | Não lidos | Concluídos`), clique em qualquer capa para abrir o **zoom ampliado** e use o modo de seleção múltipla para organizar dezenas de obras de uma vez.
 - **Formatos aceitos na importação:** `.cbz`, `.cb7` (7-Zip via `py7zr`), `.cbr`, `.zip`, `.epub`, `.pdf` (via PyMuPDF) e pastas de imagens (`PNG`/`JPG`/`WebP`), com deduplicação por hash SHA-256.
 - **Organização completa:** **Multi-Bibliotecas**, **Categorias/Coleções**, **Listas de Leitura Ordenadas** (também publicadas via OPDS), filtros combinados por status de leitura (`não lidos`, `lendo`, `concluídos`), status da obra e ordenação.
 - **Perfis Locais Multi-Usuário (`X-KomaHub-Profile`):** cada pessoa tem seu próprio progresso, "Continuar Lendo", toggle Lido/Não Lido e estatísticas isoladas.
@@ -87,7 +90,7 @@ Em vez de manter 3 ou 4 ferramentas separadas (servidor de biblioteca + converso
 
 ### 3. Leitor Web Pro & Guided Panel View
 - Modos **Mangá RTL**, **Ocidental LTR**, **Página Dupla**, **Webtoon Contínuo** e **Guided Panel View (Quadro-a-Quadro)** via segmentação recursiva X-Y Cut.
-- Troca direta entre **Capítulo Anterior / Próximo** (com avanço automático configurável), barra **scrubber** de páginas, zoom (**Ajustar Altura / Largura / Original 100%**) e filtros visuais (**Normal / Sépia / E-Ink Alto Contraste**).
+- Botão **Continuar Lendo** direto no topo da série com tempo estimado, troca de **Capítulo Anterior / Próximo**, barra **scrubber**, zoom (**Ajustar Altura / Largura / Original 100%**), filtros (**Normal / Sépia / E-Ink Alto Contraste**), **Marcadores de página (`B`)**, **Tela Cheia (`F`)** e **pré-carregamento invisível** das próximas páginas.
 
 ### 4. Configurações Persistentes & Paleta `Ctrl+K`
 - Tela dedicada de **Configurações** (`/api/settings`) cobrindo **Aparência** (tema, cor de destaque, densidade da grade, nome do servidor), padrões do **Leitor Web**, padrões do **Estúdio E-Ink**, **Watch Folder automático**, **Agendamento Global**, **Destinos USB** e **Sistema/Backup**.
@@ -249,7 +252,7 @@ koma-hub/
 
 ## 🧪 Testes automatizados
 
-O projeto conta com **24 testes automatizados** executados via `pytest` e verificados automaticamente a cada push/PR no **GitHub Actions**, cobrindo:
+O projeto conta com **26 testes automatizados** executados via `pytest` e verificados automaticamente a cada push/PR no **GitHub Actions**, cobrindo:
 
 - Motor de imagem **E-Ink Pro** (crop branco/preto, 4-bit Carta, Smart Color, Auto-Levels, Anti-Moiré, Webtoon slicer, Guided Panel View RTL)
 - Exportação **CBZ**, **KEPUB**, **EPUB 3**, **PDF**, **Auto-Split** e importação de **`.cb7`**, **`.cbr`**, **`.pdf`** e **`.epub`**

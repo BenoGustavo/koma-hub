@@ -122,6 +122,9 @@ class SeriesUpdate(BaseModel):
     library_id: int | None = None
     tags: list[str] | None = None
     anilist_id: int | None = None
+    chapters_per_volume: int | None = Field(default=None, ge=1, le=50)
+    expected_volumes: int | None = Field(default=None, ge=0)
+    expected_chapters: int | None = Field(default=None, ge=0)
 
 
 class ChapterOut(BaseModel):
@@ -173,6 +176,10 @@ class SeriesOut(BaseModel):
     chapter_count: int = 0
     read_chapters_count: int = 0
     read_status: str = "unread"  # unread, reading, completed
+    is_favorite: bool = False
+    chapters_per_volume: int = 8
+    expected_volumes: int | None = None
+    expected_chapters: int | None = None
     export_count: int = 0
     total_pages: int = 0
     created_at: str
@@ -760,3 +767,63 @@ class MetadataApplyRequest(BaseModel):
     description: str = ""
     genres: list[str] = Field(default_factory=list)
     cover_url: str | None = None
+    volumes: int | None = None
+    chapters: int | None = None
+
+
+# ---- v1.2 Models: Tankōbon Volume Builder, Volume Covers, Favorites, Bookmarks & Bulk Actions ----
+
+
+class ChapterUpdate(BaseModel):
+    number: str | None = None
+    title: str | None = None
+    volume: str | None = None
+    clear_volume: bool = False
+
+
+class VolumeAutoAssignRequest(BaseModel):
+    chapters_per_volume: int = Field(default=8, ge=1, le=50)
+    start_volume: int = Field(default=1, ge=1)
+    overwrite_existing: bool = True
+
+
+class VolumeCoverFromPageRequest(BaseModel):
+    chapter_id: int
+    page_index: int = Field(default=0, ge=0)
+
+
+class VolumeExportRequest(BaseModel):
+    output_format: OutputFormat = OutputFormat.CBZ
+    preset_id: str = DevicePresetId.KOREADER.value
+    only_complete: bool = False
+
+
+class FavoriteToggleRequest(BaseModel):
+    favorite: bool = True
+
+
+class BookmarkCreate(BaseModel):
+    series_id: int
+    chapter_id: int
+    page_index: int = Field(ge=0)
+    note: str = ""
+
+
+class BookmarkOut(BaseModel):
+    id: int
+    profile_id: int
+    series_id: int
+    series_title: str = ""
+    chapter_id: int
+    chapter_number: str = ""
+    page_index: int
+    note: str = ""
+    has_cover: bool = False
+    created_at: str
+
+
+class BulkSeriesActionRequest(BaseModel):
+    series_ids: list[int] = Field(min_length=1)
+    action: str = Field(pattern="^(mark_read|mark_unread|favorite|unfavorite|set_library|add_category|delete)$")
+    library_id: int | None = None
+    category_id: int | None = None

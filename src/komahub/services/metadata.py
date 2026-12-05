@@ -131,6 +131,10 @@ async def apply_metadata_to_series(
         except Exception:
             cover_path = None
 
+    computed_cpv: int | None = None
+    if req.volumes and req.chapters and req.volumes > 0 and req.chapters >= req.volumes:
+        computed_cpv = max(1, min(30, round(req.chapters / req.volumes)))
+
     updated = db.update_series(
         series_id,
         title=req.title if req.title else None,
@@ -140,5 +144,8 @@ async def apply_metadata_to_series(
         tags=req.genres if req.genres else None,
         anilist_id=req.anilist_id,
         cover_path=cover_path,
+        expected_volumes=req.volumes,
+        expected_chapters=req.chapters,
+        chapters_per_volume=computed_cpv,
     )
     return updated or series

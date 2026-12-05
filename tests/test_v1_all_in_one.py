@@ -375,4 +375,4 @@ def test_web_ui_dom_ids_and_version_health(tmp_path: Path):
     with TestClient(app) as client:
         h = client.get("/api/health").json()
         assert h["status"] == "ok"
-        assert h["version"] == "1.1.0"
+        assert h["version"] == "1.2.0"

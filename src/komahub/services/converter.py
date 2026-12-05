@@ -20,6 +20,7 @@ from komahub.models import (
     ImageEncoding,
     OutputFormat,
     ReadingDirection,
+    SpreadMode,
 )
 from komahub.services.imaging import (
     encode_image,
@@ -475,6 +476,68 @@ def convert_and_export(
     processed_pages: list[ProcessedPage] = []
     page_idx = 0
     done_input = 0
+
+    # If exporting a specific volume that has a dedicated custom cover, embed it as FrontCover (page 0)
+    if req.volume and str(req.volume).strip():
+        vol_cover_rec = db.get_volume_cover(req.series_id, str(req.volume).strip())
+        if vol_cover_rec and vol_cover_rec.get("cover_path"):
+            vol_cover_file = Path(vol_cover_rec["cover_path"])
+            if vol_cover_file.exists():
+                cov_variants = process_page_image(
+                    vol_cover_file,
+                    auto_crop=False,
+                    crop_black_borders=False,
+                    crop_threshold=preset.crop_threshold,
+                    spread_mode=SpreadMode.KEEP,
+                    remove_blank_pages=False,
+                    slice_webtoon=False,
+                    panel_split=False,
+                    reading_direction=reading_direction,
+                    grayscale=grayscale and not preserve_color_pages,
+                    preserve_color_pages=preserve_color_pages,
+                    eink_4bit=eink_4bit,
+                    dither=dither,
+                    auto_levels=False,
+                    anti_moire=False,
+                    contrast=1.0,
+                    gamma=1.0,
+                    max_width=max_width,
+                    max_height=max_height,
+                )
+                if cov_variants:
+                    cov_img = cov_variants[0]
+                    cov_label = f"Capa — Vol. {req.volume}"
+                    if req.output_format == OutputFormat.PDF:
+                        processed_pages.append(
+                            ProcessedPage(
+                                index=page_idx,
+                                data=b"",
+                                ext="pdf",
+                                mime="application/pdf",
+                                width=cov_img.width,
+                                height=cov_img.height,
+                                chapter_label=cov_label,
+                                is_chapter_start=True,
+                                pil_image=cov_img,
+                                est_bytes=max(4096, (cov_img.width * cov_img.height) // 3),
+                            )
+                        )
+                    else:
+                        cdata, cext, cmime = encode_image(cov_img, image_encoding, quality=quality)
+                        processed_pages.append(
+                            ProcessedPage(
+                                index=page_idx,
+                                data=cdata,
+                                ext=cext,
+                                mime=cmime,
+                                width=cov_img.width,
+                                height=cov_img.height,
+                                chapter_label=cov_label,
+                                is_chapter_start=True,
+                                est_bytes=len(cdata),
+                            )
+                        )
+                    page_idx += 1
 
     for ch, images in chapter_images:
         chap_label = f"Cap. {ch['number']}" + (f" - {ch['title']}" if ch.get("title") else "")

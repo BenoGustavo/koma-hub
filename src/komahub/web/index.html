@@ -15,7 +15,7 @@
       <div class="brand">
         <img src="/static/logo.svg" alt="KomaHub" class="brand-logo" />
         <div style="min-width:0;">
-          <div class="brand-name"><span id="brand-display-name" class="truncate">KomaHub</span> <span class="ver-tag">1.1</span></div>
+          <div class="brand-name"><span id="brand-display-name" class="truncate">KomaHub</span> <span class="ver-tag">1.2</span></div>
           <div class="brand-sub">Sua biblioteca de mangás</div>
         </div>
       </div>
@@ -184,7 +184,33 @@
           </div>
         </div>
 
+        <!-- QUICK SHELF PILLS & MULTI-SELECT BAR -->
+        <div id="quick-shelf-bar" class="quick-shelf-bar mb-16">
+          <div class="chip-row" id="quick-shelf-pills">
+            <button type="button" class="filter-pill active" data-shelf="all">Todas</button>
+            <button type="button" class="filter-pill" data-shelf="favorites">&#9733; Favoritos</button>
+            <button type="button" class="filter-pill" data-shelf="reading">Lendo</button>
+            <button type="button" class="filter-pill" data-shelf="unread">Não lidos</button>
+            <button type="button" class="filter-pill" data-shelf="completed">Concluídos</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-xs" id="btn-toggle-select-mode">Selecionar várias</button>
+        </div>
+
         <div id="library-grid" class="series-grid"></div>
+
+        <!-- FLOATING MULTI-SELECT BULK BAR -->
+        <div id="bulk-action-bar" class="bulk-bar hidden">
+          <strong id="bulk-count-label" class="tabular">0 selecionadas</strong>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-xs" data-bulk-act="mark_read">Marcar Lidas</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-bulk-act="mark_unread">Não Lidas</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-bulk-act="favorite">&#9733; Favoritar</button>
+            <select id="bulk-library-select" class="input input-compact" title="Mover para biblioteca"></select>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-bulk-move-lib">Mover</button>
+            <button type="button" class="btn btn-danger btn-xs" data-bulk-act="delete">Excluir</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-bulk-cancel">Cancelar</button>
+          </div>
+        </div>
 
         <!-- GUIDED ONBOARDING EMPTY STATE -->
         <div id="library-empty" class="empty-state hidden">
@@ -224,11 +250,18 @@
           <div class="detail-hero">
             <div class="detail-cover-wrap" id="detail-cover"></div>
             <div class="detail-meta">
-              <h2 id="detail-title"></h2>
+              <div class="row-between">
+                <h2 id="detail-title"></h2>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-favorite" title="Favoritar esta série">&#9734; Favoritar</button>
+              </div>
               <div class="meta-line" id="detail-submeta"></div>
               <div class="tags-row mb-8" id="detail-categories"></div>
               <div class="tags-row" id="detail-tags"></div>
               <p class="detail-desc" id="detail-desc"></p>
+              <div class="detail-hero-cta mt-12">
+                <button type="button" class="btn btn-primary" id="btn-detail-continue-read">&#9654; Começar a Ler</button>
+                <span class="small muted" id="detail-read-eta"></span>
+              </div>
             </div>
           </div>
 
@@ -244,18 +277,48 @@
             <div id="health-issues-list" class="list-stack"></div>
           </div>
 
-          <div class="detail-columns">
+          <div class="subtabs" data-subtab-group="series-detail">
+            <button class="subtab active" data-subtab="series-volumes">Volumes (<span id="detail-vol-count">0</span>)</button>
+            <button class="subtab" data-subtab="series-chapters">Capítulos (<span id="detail-ch-count">0</span>)</button>
+            <button class="subtab" data-subtab="series-exports">Arquivos Prontos (<span id="detail-exp-count">0</span>)</button>
+          </div>
+
+          <!-- SERIES SUB-PANE 1: TANKOBON VOLUME BUILDER -->
+          <div class="subpane active" id="pane-series-volumes">
+            <div class="card">
+              <div class="vol-toolbar mb-16">
+                <div class="vol-toolbar-left">
+                  <label class="small muted" for="vol-cpv-input">Capítulos por volume:</label>
+                  <input type="number" id="vol-cpv-input" class="input input-compact" style="width:74px;" min="1" max="50" value="8" />
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-vol-auto-assign">Organizar Volumes</button>
+                  <span class="small muted" id="vol-suggestion-hint"></span>
+                </div>
+                <div class="btn-group">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-vol-export-complete" title="Gera arquivos apenas dos volumes já completos">Gerar Volumes Fechados</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-vol-export-all" title="Gera arquivos de todos os volumes">Gerar Todos</button>
+                </div>
+              </div>
+              <div id="vol-unassigned-banner" class="vol-banner mb-12 hidden"></div>
+              <div id="detail-volumes-grid" class="volume-grid"></div>
+            </div>
+          </div>
+
+          <!-- SERIES SUB-PANE 2: CHAPTERS -->
+          <div class="subpane" id="pane-series-chapters">
             <div class="card">
               <div class="card-header">
-                <h3>Capítulos (<span id="detail-ch-count">0</span>)</h3>
-                <button class="btn btn-ghost btn-xs" id="btn-detail-add-chapter">+ Capítulo</button>
+                <h3>Capítulos da Série</h3>
+                <button class="btn btn-secondary btn-xs" id="btn-detail-add-chapter">+ Adicionar Capítulo</button>
               </div>
               <div id="detail-chapters-list" class="list-stack"></div>
             </div>
+          </div>
 
+          <!-- SERIES SUB-PANE 3: READY EXPORTS -->
+          <div class="subpane" id="pane-series-exports">
             <div class="card">
               <div class="card-header">
-                <h3>Exportações Prontas (<span id="detail-exp-count">0</span>)</h3>
+                <h3>Arquivos Prontos para Download ou E-Reader</h3>
               </div>
               <div id="detail-exports-list" class="list-stack"></div>
             </div>
@@ -492,6 +555,7 @@
 
         <div class="subtabs" data-subtab-group="lists">
           <button class="subtab active" data-subtab="lists-reading">Listas de Leitura</button>
+          <button class="subtab" data-subtab="lists-bookmarks">Marcadores</button>
           <button class="subtab" data-subtab="lists-updates">Atualizações Recentes</button>
           <button class="subtab" data-subtab="lists-stats">Estatísticas &amp; Histórico</button>
         </div>
@@ -508,6 +572,16 @@
               <div class="form-group" style="flex:0 0 auto;"><button class="btn btn-primary" id="btn-create-rl">+ Criar Lista</button></div>
             </div>
             <div id="reading-lists-container" class="list-stack"></div>
+          </div>
+        </div>
+
+        <div class="subpane" id="pane-lists-bookmarks">
+          <div class="card">
+            <div class="card-header">
+              <h3>Páginas Marcadas</h3>
+              <span class="small muted">Salve páginas favoritas clicando no marcador dentro do Leitor Web</span>
+            </div>
+            <div id="bookmarks-list" class="list-stack"></div>
           </div>
         </div>
 
@@ -1144,6 +1218,8 @@ class MeuConector(BaseConnector):
           <button class="btn btn-ghost btn-sm" id="btn-reader-prev">&larr;</button>
           <span id="reader-counter" class="muted small tabular">1 / 1</span>
           <button class="btn btn-ghost btn-sm" id="btn-reader-next">&rarr;</button>
+          <button class="btn btn-ghost btn-sm" id="btn-reader-bookmark" title="Marcar esta página (B)">&#128278;</button>
+          <button class="btn btn-ghost btn-sm" id="btn-reader-fullscreen" title="Tela cheia (F)">&#x26F6;</button>
           <button class="icon-btn" data-close-modal="modal-reader">&times;</button>
         </div>
       </div>
@@ -1206,6 +1282,51 @@ class MeuConector(BaseConnector):
         <div class="form-group"><label for="addlist-chapter-select">Escopo</label><select id="addlist-chapter-select" class="input"></select></div>
         <div class="form-group"><label for="addlist-note">Nota (opcional)</label><input type="text" id="addlist-note" class="input" /></div>
         <button class="btn btn-primary btn-block mt-12" id="btn-confirm-add-list">Adicionar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: VOLUME COVER PICKER -->
+  <div class="modal-backdrop hidden" id="modal-volume-cover">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="vol-cover-modal-title">Capa do Volume</h3>
+        <button class="icon-btn" data-close-modal="modal-volume-cover">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="vol-cover-file">Enviar imagem personalizada (PNG / JPG / WebP)</label>
+          <input type="file" id="vol-cover-file" class="input" accept=".png,.jpg,.jpeg,.webp" />
+          <button type="button" class="btn btn-primary btn-sm mt-8" id="btn-vol-cover-upload">Salvar Capa Enviada</button>
+        </div>
+        <div class="subpanel">
+          <div class="form-group">
+            <label for="vol-cover-chapter-select">Ou escolher uma página de um capítulo deste volume</label>
+            <div class="form-row">
+              <select id="vol-cover-chapter-select" class="input grow-2"></select>
+              <input type="number" id="vol-cover-page-idx" class="input" style="max-width:96px;" min="1" value="1" title="Número da página" />
+            </div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-vol-cover-from-page">Usar Página como Capa do Volume</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: QUICK EDIT CHAPTER (NUMBER, TITLE & VOLUME) -->
+  <div class="modal-backdrop hidden" id="modal-edit-chapter">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Editar Capítulo</h3>
+        <button class="icon-btn" data-close-modal="modal-edit-chapter">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <div class="form-group"><label for="edit-ch-number">Número do Capítulo</label><input type="text" id="edit-ch-number" class="input" /></div>
+          <div class="form-group"><label for="edit-ch-volume">Volume (ex: 01, ou vazio)</label><input type="text" id="edit-ch-volume" class="input" placeholder="01" /></div>
+        </div>
+        <div class="form-group"><label for="edit-ch-title">Título do Capítulo</label><input type="text" id="edit-ch-title" class="input" placeholder="Opcional" /></div>
+        <button type="button" class="btn btn-primary btn-block mt-12" id="btn-save-chapter-meta">Salvar Capítulo</button>
       </div>
     </div>
   </div>

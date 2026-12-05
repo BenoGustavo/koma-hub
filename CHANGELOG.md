@@ -2,6 +2,21 @@
 
 Todas as mudanças notáveis deste projeto são documentadas neste arquivo seguindo [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Versionamento Semântico](https://semver.org/).
 
+## [1.2.0] — 2026-12-05
+
+### Adicionado
+- **Construtor Inteligente de Volumes (Tankōbon) com Capa por Volume:** nova aba **Volumes** nos detalhes de cada série mostrando cartões visuais de cada volume, quantos capítulos faltam para fechar o volume (com sugestão automática baseada nos metadados da obra via AniList), organização em 1 clique (`Organizar Volumes`), capa dedicada por volume (upload ou página de capítulo) e geração em 1 clique (**Gerar Arquivo** / **Gerar Volumes Fechados**).
+- **Capa do Volume Embutida Automaticamente na Exportação:** ao exportar um volume que possui capa própria cadastrada, o KomaHub injeta automaticamente a capa como primeira página (`FrontCover`) nos arquivos `CBZ`, `KEPUB`, `EPUB 3` e `PDF`.
+- **Botão Principal "Continuar / Começar a Ler" + Tempo Estimado:** acesso direto ao ponto exato onde você parou no topo dos detalhes da série, com estimativa de minutos restantes.
+- **Favoritos (★) por Perfil & Prateleiras Rápidas:** barra discreta de 1 clique na Biblioteca (`Todas | ★ Favoritos | Lendo | Não lidos | Concluídos`).
+- **Seleção em Massa na Biblioteca:** marque várias séries e aplique ações em lote pela barra flutuante (Marcar Lidas/Não Lidas, Favoritar, Mover de Biblioteca ou Excluir).
+- **Marcadores de Página (🔖) & Leitor Web ainda mais fluido:** salve páginas marcantes com anotação (`B`), visualize/retome na aba **Marcadores**, modo **Tela Cheia (`F`)** e **pré-carregamento silencioso** das próximas 2 páginas.
+- **Edição Rápida de Capítulos (`PATCH /api/chapters/{id}`)** e **Zoom em Modal ao clicar em qualquer capa**.
+
+### Melhorado
+- Textos da interface e conectores humanizados sem jargões técnicos desnecessários.
+- Correção na listagem de capítulos do conector local do Suwayomi-Server v2.4+.
+
 ## [1.1.0] — 2026-12-05
 
 ### Adicionado

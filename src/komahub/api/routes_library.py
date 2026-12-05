@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 
 from komahub.models import (
     ChapterOut,
+    ChapterUpdate,
     ExportOut,
     LocalImportRequest,
     MetadataApplyRequest,
@@ -68,6 +69,7 @@ def list_series(
     language: str | None = Query(default=None),
     status: str | None = Query(default=None),
     read_status: str | None = Query(default=None),
+    favorite_only: bool = Query(default=False),
     sort: str = Query(default="updated_desc"),
 ):
     _, db = _ctx(request)
@@ -79,6 +81,7 @@ def list_series(
         language=language,
         status=status,
         read_status=read_status,
+        favorite_only=favorite_only,
         sort=sort,
         profile_id=resolve_profile_id(request),
     )
@@ -238,6 +241,21 @@ def get_chapter_page(request: Request, chapter_id: int, page_index: int):
     if page_index < 0 or page_index >= len(images):
         raise HTTPException(status_code=404, detail="Página fora do intervalo.")
     return FileResponse(images[page_index])
+
+
+@router.patch("/chapters/{chapter_id}", response_model=ChapterOut)
+def update_chapter_route(request: Request, chapter_id: int, payload: ChapterUpdate):
+    _, db = _ctx(request)
+    updated = db.update_chapter(
+        chapter_id,
+        number=payload.number,
+        title=payload.title,
+        volume=payload.volume,
+        clear_volume=payload.clear_volume,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Capítulo não encontrado.")
+    return updated
 
 
 @router.delete("/chapters/{chapter_id}")

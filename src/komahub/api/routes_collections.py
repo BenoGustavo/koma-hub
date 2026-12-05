@@ -3,18 +3,27 @@ from __future__ import annotations
 import io
 import json
 import platform
+import re
+import shutil
 import sqlite3
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 
 from komahub import __version__
 from komahub.models import (
+    BookmarkCreate,
+    BookmarkOut,
+    BulkSeriesActionRequest,
     CategoryCreate,
     CategoryOut,
+    ConvertRequest,
     CoverFromPageRequest,
+    FavoriteToggleRequest,
+    JobOut,
     LibraryCreate,
     LibraryOut,
     MarkReadRequest,
@@ -27,6 +36,9 @@ from komahub.models import (
     SeriesCategoriesUpdate,
     UserPreferences,
     UserPreferencesUpdate,
+    VolumeAutoAssignRequest,
+    VolumeCoverFromPageRequest,
+    VolumeExportRequest,
 )
 from komahub.services.imaging import list_sorted_images, make_cover_thumbnail
 
@@ -377,3 +389,222 @@ def get_system_info(request: Request):
         "profiles_count": len(db.list_profiles()),
         "plugins_count": len(request.app.state.registry.list_manifests()),
     }
+
+
+# ---- v1.2: Tankōbon Volume Builder, Per-Volume Covers, Favorites, Bookmarks & Bulk Actions ----
+
+_SAFE_VOL_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _safe_vol_slug(vol: str) -> str:
+    return _SAFE_VOL_RE.sub("_", vol.strip()) or "vol"
+
+
+@router.get("/series/{series_id}/volumes")
+def get_series_volumes(request: Request, series_id: int):
+    res = request.app.state.db.get_series_volumes(series_id)
+    if not res:
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    return res
+
+
+@router.post("/series/{series_id}/volumes/auto-assign")
+def auto_assign_series_volumes(request: Request, series_id: int, payload: VolumeAutoAssignRequest):
+    db = request.app.state.db
+    if not db.get_series(series_id):
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    db.auto_assign_volumes(
+        series_id,
+        chapters_per_volume=payload.chapters_per_volume,
+        start_volume=payload.start_volume,
+        overwrite_existing=payload.overwrite_existing,
+    )
+    return db.get_series_volumes(series_id)
+
+
+@router.get("/series/{series_id}/volumes/{volume}/cover")
+def get_volume_cover_file(request: Request, series_id: int, volume: str):
+    rec = request.app.state.db.get_volume_cover(series_id, volume)
+    if not rec or not rec.get("cover_path"):
+        raise HTTPException(status_code=404, detail="Capa do volume não encontrada.")
+    fp = Path(rec["cover_path"])
+    if not fp.exists():
+        raise HTTPException(status_code=404, detail="Arquivo de capa ausente.")
+    return FileResponse(fp, media_type="image/jpeg")
+
+
+@router.post("/series/{series_id}/volumes/{volume}/cover/upload")
+async def upload_volume_cover(request: Request, series_id: int, volume: str, file: UploadFile = File(...)):
+    settings = request.app.state.settings
+    db = request.app.state.db
+    if not db.get_series(series_id):
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    slug = _safe_vol_slug(volume)
+    tmp = settings.tmp_dir / f"vol_cover_{series_id}_{slug}.img"
+    tmp.write_bytes(await file.read())
+    try:
+        dest = settings.covers_dir / f"series_{series_id}_vol_{slug}.jpg"
+        make_cover_thumbnail(tmp, dest, max_size=(900, 1350))
+        return db.set_volume_cover(series_id, volume, str(dest))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Imagem de capa inválida: {exc}") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+@router.post("/series/{series_id}/volumes/{volume}/cover/from-page")
+def set_volume_cover_from_page(
+    request: Request,
+    series_id: int,
+    volume: str,
+    payload: VolumeCoverFromPageRequest,
+):
+    settings = request.app.state.settings
+    db = request.app.state.db
+    if not db.get_series(series_id):
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    chap = db.get_chapter(payload.chapter_id)
+    if not chap or int(chap["series_id"]) != series_id:
+        raise HTTPException(status_code=404, detail="Capítulo não encontrado nesta série.")
+    images = list_sorted_images(Path(chap["folder_path"]))
+    if payload.page_index >= len(images):
+        raise HTTPException(status_code=400, detail="Página fora do intervalo.")
+    slug = _safe_vol_slug(volume)
+    dest = settings.covers_dir / f"series_{series_id}_vol_{slug}.jpg"
+    make_cover_thumbnail(images[payload.page_index], dest, max_size=(900, 1350))
+    return db.set_volume_cover(series_id, volume, str(dest))
+
+
+@router.post("/series/{series_id}/volumes/{volume}/export", response_model=JobOut, status_code=202)
+def export_single_volume(
+    request: Request,
+    series_id: int,
+    volume: str,
+    payload: VolumeExportRequest,
+):
+    db = request.app.state.db
+    jobs = request.app.state.jobs
+    vol_data = db.get_series_volumes(series_id)
+    if not vol_data:
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    target = next((v for v in vol_data["volumes"] if v["volume"] == volume.strip()), None)
+    if not target or not target["chapter_ids"]:
+        raise HTTPException(status_code=404, detail=f"Volume '{volume}' não encontrado.")
+    req = ConvertRequest(
+        series_id=series_id,
+        chapter_ids=target["chapter_ids"],
+        output_format=payload.output_format,
+        preset_id=payload.preset_id,
+        export_title=target["title"],
+        volume=target["volume"],
+    )
+    return jobs.submit_convert(req)
+
+
+@router.post("/series/{series_id}/volumes/export-all", status_code=202)
+def export_series_volumes(request: Request, series_id: int, payload: VolumeExportRequest):
+    db = request.app.state.db
+    jobs = request.app.state.jobs
+    vol_data = db.get_series_volumes(series_id)
+    if not vol_data:
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    candidates = [
+        v for v in vol_data["volumes"]
+        if v["chapter_ids"] and (not payload.only_complete or v["is_complete"])
+    ]
+    if not candidates:
+        raise HTTPException(
+            status_code=400,
+            detail="Nenhum volume pronto para exportar (organize os capítulos em volumes primeiro).",
+        )
+    queued: list[dict] = []
+    for v in candidates:
+        job = jobs.submit_convert(
+            ConvertRequest(
+                series_id=series_id,
+                chapter_ids=v["chapter_ids"],
+                output_format=payload.output_format,
+                preset_id=payload.preset_id,
+                export_title=v["title"],
+                volume=v["volume"],
+            )
+        )
+        queued.append(job.model_dump())
+    return {"enqueued_count": len(queued), "jobs": queued}
+
+
+@router.post("/series/{series_id}/favorite")
+def toggle_series_favorite(request: Request, series_id: int, payload: FavoriteToggleRequest):
+    db = request.app.state.db
+    if not db.get_series(series_id):
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    pid = resolve_profile_id(request)
+    fav = db.set_series_favorite(series_id, favorite=payload.favorite, profile_id=pid)
+    return {"series_id": series_id, "is_favorite": fav}
+
+
+@router.get("/bookmarks", response_model=list[BookmarkOut])
+def list_bookmarks_route(
+    request: Request,
+    series_id: int | None = Query(default=None),
+    chapter_id: int | None = Query(default=None),
+):
+    pid = resolve_profile_id(request)
+    return request.app.state.db.list_bookmarks(profile_id=pid, series_id=series_id, chapter_id=chapter_id)
+
+
+@router.post("/bookmarks", response_model=BookmarkOut, status_code=201)
+def create_bookmark_route(request: Request, payload: BookmarkCreate):
+    db = request.app.state.db
+    if not db.get_series(payload.series_id) or not db.get_chapter(payload.chapter_id):
+        raise HTTPException(status_code=404, detail="Série ou capítulo não encontrado.")
+    pid = resolve_profile_id(request)
+    return db.create_bookmark(
+        series_id=payload.series_id,
+        chapter_id=payload.chapter_id,
+        page_index=payload.page_index,
+        note=payload.note,
+        profile_id=pid,
+    )
+
+
+@router.delete("/bookmarks/{bookmark_id}")
+def delete_bookmark_route(request: Request, bookmark_id: int):
+    pid = resolve_profile_id(request)
+    if not request.app.state.db.delete_bookmark(bookmark_id, profile_id=pid):
+        raise HTTPException(status_code=404, detail="Marcador não encontrado.")
+    return {"deleted": True, "bookmark_id": bookmark_id}
+
+
+@router.post("/series/bulk")
+def bulk_series_action(request: Request, payload: BulkSeriesActionRequest):
+    settings = request.app.state.settings
+    db = request.app.state.db
+    pid = resolve_profile_id(request)
+    affected = 0
+    for sid in set(payload.series_ids):
+        ser = db.get_series(sid, profile_id=pid)
+        if not ser:
+            continue
+        if payload.action == "mark_read":
+            db.mark_series_read(sid, read=True, profile_id=pid)
+        elif payload.action == "mark_unread":
+            db.mark_series_read(sid, read=False, profile_id=pid)
+        elif payload.action == "favorite":
+            db.set_series_favorite(sid, favorite=True, profile_id=pid)
+        elif payload.action == "unfavorite":
+            db.set_series_favorite(sid, favorite=False, profile_id=pid)
+        elif payload.action == "set_library" and payload.library_id:
+            db.update_series(sid, library_id=payload.library_id)
+        elif payload.action == "add_category" and payload.category_id:
+            existing_cats = set(ser.get("categories") or [])
+            existing_cats.add(payload.category_id)
+            db.set_series_categories(sid, list(existing_cats))
+        elif payload.action == "delete":
+            db.delete_series(sid)
+            shutil.rmtree(settings.library_dir / f"series_{sid}", ignore_errors=True)
+            shutil.rmtree(settings.exports_dir / f"series_{sid}", ignore_errors=True)
+            if ser.get("cover_path"):
+                Path(ser["cover_path"]).unlink(missing_ok=True)
+        affected += 1
+    return {"action": payload.action, "affected": affected}
