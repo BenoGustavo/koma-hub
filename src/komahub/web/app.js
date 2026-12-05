@@ -260,6 +260,25 @@ $$("[data-jump-setting]").forEach((btn) => {
 function openModal(id) { $(`#${id}`).classList.remove("hidden"); }
 function closeModal(id) { $(`#${id}`).classList.add("hidden"); }
 
+const ZOOM_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></svg>`;
+
+function openCoverZoom(src, title = "Capa", subtitle = "") {
+  if (!src) return;
+  $("#cover-zoom-img").src = src;
+  $("#cover-zoom-title").textContent = title || "Capa";
+  $("#cover-zoom-sub").textContent = subtitle || "";
+  openModal("modal-cover-zoom");
+}
+
+// Delegated click handler so any cover/thumb with data-zoom-src opens lightbox cleanly
+document.addEventListener("click", (e) => {
+  const trigger = e.target.closest("[data-zoom-src]");
+  if (!trigger) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openCoverZoom(trigger.dataset.zoomSrc, trigger.dataset.zoomTitle || "Capa", trigger.dataset.zoomSub || "");
+});
+
 $$("[data-close-modal]").forEach((btn) => btn.addEventListener("click", () => closeModal(btn.dataset.closeModal)));
 $$(".modal-backdrop").forEach((bd) => {
   bd.addEventListener("click", (e) => { if (e.target === bd) bd.classList.add("hidden"); });
@@ -286,7 +305,7 @@ async function loadDashboard() {
     .map(
       (item, idx) => `
       <div class="continue-card" data-cont-idx="${idx}">
-        ${item.has_cover ? `<img class="opds-thumb" src="/api/series/${item.series_id}/cover" alt="" />` : ""}
+        ${item.has_cover ? `<img class="opds-thumb zoomable-thumb" src="/api/series/${item.series_id}/cover" data-zoom-src="/api/series/${item.series_id}/cover" data-zoom-title="${esc(item.series_title)}" data-zoom-sub="${esc(item.label)}" title="Ampliar capa" alt="" />` : ""}
         <div class="list-item-main">
           <div class="list-item-title">${esc(item.series_title)}</div>
           <div class="list-item-sub">${esc(item.label)}</div>
@@ -494,8 +513,10 @@ function renderLibraryGrid() {
 
   grid.innerHTML = state.series
     .map((s) => {
+      const coverUrl = `/api/series/${s.id}/cover?t=${encodeURIComponent(s.updated_at)}`;
       const cover = s.has_cover
-        ? `<img src="/api/series/${s.id}/cover?t=${encodeURIComponent(s.updated_at)}" alt="${esc(s.title)}" loading="lazy" />`
+        ? `<img src="${coverUrl}" alt="${esc(s.title)}" loading="lazy" />
+           <button type="button" class="cover-zoom-btn" data-zoom-src="${coverUrl}" data-zoom-title="${esc(s.title)}" data-zoom-sub="${esc(s.author || s.language)} • ${s.chapter_count} cap" title="Ampliar capa">${ZOOM_SVG}</button>`
         : `<div class="cover-placeholder">${esc(s.title)}</div>`;
       const readPct = s.chapter_count > 0 ? Math.round(((s.read_chapters_count || 0) / s.chapter_count) * 100) : 0;
       const readPill =
@@ -569,9 +590,14 @@ async function openSeriesDetail(seriesId) {
   $("#btn-detail-toggle-read").textContent =
     detail.read_status === "completed" ? "Marcar Série Não Lida" : "Marcar Série Lida";
 
-  $("#detail-cover").innerHTML = detail.has_cover
-    ? `<img src="/api/series/${detail.id}/cover?t=${encodeURIComponent(detail.updated_at)}" alt="${esc(detail.title)}" />`
-    : `<div class="cover-placeholder">${esc(detail.title)}</div>`;
+  const detailCoverEl = $("#detail-cover");
+  detailCoverEl.classList.toggle("has-zoom", !!detail.has_cover);
+  if (detail.has_cover) {
+    const dcUrl = `/api/series/${detail.id}/cover?t=${encodeURIComponent(detail.updated_at)}`;
+    detailCoverEl.innerHTML = `<img src="${dcUrl}" data-zoom-src="${dcUrl}" data-zoom-title="${esc(detail.title)}" data-zoom-sub="${esc(detail.author || detail.language)}" title="Clique para ampliar a capa" alt="${esc(detail.title)}" /><button type="button" class="cover-zoom-btn" data-zoom-src="${dcUrl}" data-zoom-title="${esc(detail.title)}" data-zoom-sub="${esc(detail.author || detail.language)}" title="Ampliar capa">${ZOOM_SVG}</button>`;
+  } else {
+    detailCoverEl.innerHTML = `<div class="cover-placeholder">${esc(detail.title)}</div>`;
+  }
 
   $("#detail-ch-count").textContent = detail.chapters.length;
   $("#detail-chapters-list").innerHTML = detail.chapters.length
@@ -1165,7 +1191,7 @@ async function loadRecentUpdates() {
     .map(
       (u) => `
       <div class="list-item">
-        ${u.has_cover ? `<img class="opds-thumb" style="width:42px;height:60px;" src="/api/series/${u.series_id}/cover" alt="" />` : ""}
+        ${u.has_cover ? `<img class="opds-thumb zoomable-thumb" style="width:42px;height:60px;" src="/api/series/${u.series_id}/cover" data-zoom-src="/api/series/${u.series_id}/cover" data-zoom-title="${esc(u.series_title)}" data-zoom-sub="Cap. ${esc(u.number)}" title="Ampliar capa" alt="" />` : ""}
         <div class="list-item-main">
           <div class="list-item-title">${esc(u.series_title)} — Cap. ${esc(u.number)}</div>
           <div class="list-item-sub">${u.page_count} págs • ${esc(u.source_name)} • ${new Date(u.created_at).toLocaleString()}</div>
@@ -1258,7 +1284,7 @@ async function triggerWatchScan(targetStatusEl = null) {
   try {
     const res = await api("/api/watch/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const jobNote = res.triggered_job_ids?.length ? ` • ${res.triggered_job_ids.length} conversão(ões) iniciada(s)` : "";
-    const msg = `Watch Folder: ${res.imported_count} novo(s), ${res.skipped_count} já importado(s)${jobNote}.`;
+    const msg = `Pasta automática: ${res.imported_count} novo(s), ${res.skipped_count} já na biblioteca${jobNote}.`;
     toast(msg);
     if (targetStatusEl) targetStatusEl.textContent = msg;
     if (res.imported_count > 0) await Promise.all([loadLibrary(), loadDashboard(), loadJobs()]);
@@ -1454,7 +1480,7 @@ async function runAnilistSearch() {
         (m, idx) => `
         <div class="list-item">
           <div class="opds-card-top grow-1">
-            ${m.cover_url ? `<img class="opds-thumb" src="${esc(m.cover_url)}" alt="" />` : ""}
+            ${m.cover_url ? `<img class="opds-thumb zoomable-thumb" src="${esc(m.cover_url)}" data-zoom-src="${esc(m.cover_url)}" data-zoom-title="${esc(m.title)}" data-zoom-sub="${esc(m.author || "")}" title="Ampliar capa" alt="" />` : ""}
             <div class="list-item-main">
               <div class="list-item-title">${esc(m.title)} ${m.native_title ? `<span class="muted">(${esc(m.native_title)})</span>` : ""}</div>
               <div class="list-item-sub">${esc(m.author || "Autor desconhecido")} • ${m.volumes ? `${m.volumes} vols` : ""} ${m.chapters ? `${m.chapters} caps` : ""}</div>
@@ -2272,7 +2298,7 @@ async function browseOpds(url, pushHistory = true) {
         return `
           <div class="opds-card">
             <div class="opds-card-top">
-              ${entry.cover_url ? `<img class="opds-thumb" src="${esc(entry.cover_url)}" alt="" />` : ""}
+              ${entry.cover_url ? `<img class="opds-thumb zoomable-thumb" src="${esc(entry.cover_url)}" data-zoom-src="${esc(entry.cover_url)}" data-zoom-title="${esc(entry.title)}" data-zoom-sub="${esc(entry.author || "")}" title="Ampliar capa" alt="" />` : ""}
               <div class="list-item-main">
                 <div class="list-item-title">${esc(entry.title)}</div>
                 <div class="list-item-sub">${esc(entry.author || "")}</div>
@@ -2472,7 +2498,7 @@ async function loadPlugins() {
         <div class="row-between">
           <strong>${esc(c.name)}</strong>
           <div class="btn-group">
-            <span class="tag">${c.runtime === "cli_jsonrpc" ? "CLI JSON-RPC" : (c.builtin ? "Built-in" : esc(c.source_file))}</span>
+            <span class="tag">${c.runtime === "cli_jsonrpc" ? "Externo" : (c.builtin ? "Integrado" : "Instalado")}</span>
             ${!c.builtin && c.source_file ? `<button class="btn btn-danger btn-xs" data-uninstall-plugin="${esc(c.source_file)}" title="Desinstalar plugin">&times;</button>` : ""}
           </div>
         </div>
@@ -2682,7 +2708,7 @@ async function runConnectorSearch() {
         (w, idx) => `
         <div class="opds-card">
           <div class="opds-card-top">
-            ${w.cover_url ? `<img class="opds-thumb" src="${esc(w.cover_url)}" alt="" />` : ""}
+            ${w.cover_url ? `<img class="opds-thumb zoomable-thumb" src="${esc(w.cover_url)}" data-zoom-src="${esc(w.cover_url)}" data-zoom-title="${esc(w.title)}" data-zoom-sub="${esc(w.author || "")}" title="Ampliar capa" alt="" />` : ""}
             <div class="list-item-main">
               <div class="list-item-title">${esc(w.title)}</div>
               <div class="list-item-sub">${esc(w.author || w.language)}</div>
@@ -2916,7 +2942,7 @@ function applyPreferences(prefs) {
 
   const brand = $("#brand-display-name");
   if (brand) brand.textContent = p.server_display_name || "KomaHub";
-  document.title = `${p.server_display_name || "KomaHub"} — Ink & Studio Manga Hub`;
+  document.title = `${p.server_display_name || "KomaHub"} — Biblioteca de Mangás`;
 
   const themeLbl = $("#sidebar-theme-label");
   if (themeLbl) themeLbl.textContent = THEME_LABELS[p.theme] || "Sumi";
@@ -3030,13 +3056,13 @@ async function loadSystemInfo() {
     const info = await api("/api/settings/system");
     const rows = [
       ["Versão", `KomaHub v${info.version}`],
-      ["Runtime", `Python ${info.python_version} (${info.platform})`],
-      ["Banco SQLite", formatBytes(info.db_size_bytes)],
+      ["Sistema", `${info.platform} (Python ${info.python_version})`],
+      ["Tamanho do catálogo", formatBytes(info.db_size_bytes)],
       ["Bibliotecas / Categorias / Perfis", `${info.libraries_count} / ${info.categories_count} / ${info.profiles_count}`],
-      ["Conectores ativos", String(info.plugins_count)],
+      ["Fontes ativas", String(info.plugins_count)],
       ["Pasta de dados", info.data_dir],
-      ["Pasta Watch", info.watch_dir],
-      ["Pasta Plugins", info.plugins_dir],
+      ["Pasta automática", info.watch_dir],
+      ["Pasta de extensões", info.plugins_dir],
     ];
     el.innerHTML = rows
       .map(
@@ -3104,8 +3130,9 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     if ($("#modal-cmdk").classList.contains("hidden")) openCmdk();
     else closeModal("modal-cmdk");
-  } else if (e.key === "Escape" && !$("#modal-cmdk").classList.contains("hidden")) {
-    closeModal("modal-cmdk");
+  } else if (e.key === "Escape") {
+    if (!$("#modal-cmdk").classList.contains("hidden")) closeModal("modal-cmdk");
+    if (!$("#modal-cover-zoom").classList.contains("hidden")) closeModal("modal-cover-zoom");
   }
 });
 

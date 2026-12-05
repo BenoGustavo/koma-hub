@@ -574,6 +574,32 @@ textarea.input { resize: vertical; }
 }
 .series-cover img { width: 100%; height: 100%; object-fit: cover; transition: transform 240ms ease; }
 .series-card:hover .series-cover img { transform: scale(1.03); }
+.cover-zoom-btn {
+  position: absolute; top: 8px; left: 8px;
+  width: 28px; height: 28px; border-radius: var(--radius-xs);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(9, 9, 11, 0.72);
+  backdrop-filter: blur(6px);
+  color: #f4f4f6;
+  display: grid; place-items: center;
+  cursor: pointer; opacity: 0;
+  transition: opacity var(--ease), background var(--ease), transform var(--ease);
+  z-index: 2;
+}
+.series-card:hover .cover-zoom-btn,
+.detail-cover-wrap:hover .cover-zoom-btn,
+.cover-zoom-btn:focus-visible { opacity: 1; }
+.cover-zoom-btn:hover { background: var(--accent); border-color: var(--accent); transform: scale(1.06); }
+
+.zoomable-thumb { cursor: zoom-in; transition: transform var(--ease), box-shadow var(--ease); }
+.zoomable-thumb:hover { transform: scale(1.05); box-shadow: 0 0 0 2px var(--accent); }
+
+.detail-cover-wrap {
+  position: relative;
+  aspect-ratio: 2 / 3; border-radius: var(--radius-sm); overflow: hidden;
+  background: var(--cover-placeholder-bg); display: grid; place-items: center;
+}
+.detail-cover-wrap.has-zoom { cursor: zoom-in; }
 .cover-placeholder { padding: 16px; text-align: center; font-weight: 700; color: var(--text-secondary); font-size: 14px; }
 .cover-badge {
   position: absolute; top: 8px; right: 8px;
@@ -642,7 +668,6 @@ textarea.input { resize: vertical; }
   border-radius: var(--radius-lg); padding: 20px; margin-bottom: 18px;
   box-shadow: var(--inset-highlight), var(--shadow-sm);
 }
-.detail-cover-wrap { aspect-ratio: 2 / 3; border-radius: var(--radius-sm); overflow: hidden; background: var(--cover-placeholder-bg); display: grid; place-items: center; }
 .detail-cover-wrap img { width: 100%; height: 100%; object-fit: cover; }
 .detail-meta h2 { margin: 0 0 5px 0; font-size: 22px; letter-spacing: -0.02em; }
 .meta-line { color: var(--text-secondary); font-size: 13px; margin-bottom: 10px; }
@@ -880,6 +905,25 @@ textarea.input { resize: vertical; }
 .modal-xl { max-width: 1080px; height: 90vh; }
 .modal-reader { max-width: 1260px; height: 94vh; }
 .modal-cmdk { max-width: 560px; align-self: start; margin-top: 10vh; }
+.modal-cover-zoom { max-width: 680px; width: auto; min-width: 320px; }
+.cover-zoom-body {
+  background: #07080c;
+  padding: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  max-height: 82vh;
+}
+.cover-zoom-img {
+  max-width: min(86vw, 640px);
+  max-height: 76vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+}
 
 .modal-header {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;

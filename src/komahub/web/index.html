@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KomaHub — Ink &amp; Studio Manga Hub</title>
+  <title>KomaHub — Biblioteca de Mangás</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg" />
   <link rel="stylesheet" href="/static/design-system.css" />
   <link rel="stylesheet" href="/static/styles.css" />
@@ -16,7 +16,7 @@
         <img src="/static/logo.svg" alt="KomaHub" class="brand-logo" />
         <div style="min-width:0;">
           <div class="brand-name"><span id="brand-display-name" class="truncate">KomaHub</span> <span class="ver-tag">1.1</span></div>
-          <div class="brand-sub">Ink &amp; Studio Manga Hub</div>
+          <div class="brand-sub">Sua biblioteca de mangás</div>
         </div>
       </div>
 
@@ -85,7 +85,7 @@
 
         <div class="sidebar-footer">
           <div class="status-pill">
-            <span class="status-left"><span class="dot"></span><span>OPDS-PSE + kosync</span></span>
+            <span class="status-left"><span class="dot"></span><span>Catálogo + Sync ativos</span></span>
             <span class="subtle small" id="sidebar-theme-label">Sumi</span>
           </div>
           <div class="mini-url" id="sidebar-opds-url">Carregando...</div>
@@ -109,7 +109,7 @@
               <span>Filtros</span>
               <span class="tag tag-accent hidden" id="active-filter-badge">0</span>
             </button>
-            <button class="btn btn-ghost" id="btn-scan-watch" title="Importar arquivos novos da pasta Watch sem duplicar">Watch</button>
+            <button class="btn btn-ghost" id="btn-scan-watch" title="Importar arquivos novos da pasta monitorada">Escanear Pasta</button>
             <button class="btn btn-primary" id="btn-open-import">+ Importar</button>
           </div>
         </header>
@@ -395,41 +395,41 @@
             </div>
 
             <details class="advanced-drawer" id="conv-advanced-drawer">
-              <summary>Ajustes Avançados do Motor E-Ink (filtros, resolução, auto-split)</summary>
+              <summary>Ajustes Avançados de Imagem (filtros, resolução, divisão de tamanho)</summary>
               <div class="advanced-drawer-body">
                 <div class="form-row">
                   <div class="form-group">
-                    <label for="conv-encoding">Codificação</label>
+                    <label for="conv-encoding">Formato das Imagens</label>
                     <select id="conv-encoding" class="input">
-                      <option value="webp">WebP (compacto)</option>
-                      <option value="png">PNG (sem perdas / 4-bit)</option>
-                      <option value="jpeg">JPEG (universal)</option>
+                      <option value="webp">WebP (mais leve)</option>
+                      <option value="png">PNG (máxima nitidez)</option>
+                      <option value="jpeg">JPEG (compatibilidade universal)</option>
                     </select>
                   </div>
                   <div class="form-group">
                     <label for="conv-spread">Páginas Duplas</label>
                     <select id="conv-spread" class="input">
                       <option value="keep">Manter inteira</option>
-                      <option value="split_rtl">Dividir RTL</option>
-                      <option value="split_ltr">Dividir LTR</option>
+                      <option value="split_rtl">Dividir (Direita &rarr; Esquerda)</option>
+                      <option value="split_ltr">Dividir (Esquerda &rarr; Direita)</option>
                       <option value="rotate">Rotacionar 90°</option>
                     </select>
                   </div>
                 </div>
 
                 <div class="toggles-grid">
-                  <label class="toggle"><input type="checkbox" id="conv-autocrop" checked /><span>Corte de margens brancas</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-autocrop" checked /><span>Cortar margens brancas</span></label>
                   <label class="toggle"><input type="checkbox" id="conv-cropblack" checked /><span>Remover bordas pretas</span></label>
-                  <label class="toggle"><input type="checkbox" id="conv-grayscale" checked /><span>Escala de cinza E-Ink</span></label>
-                  <label class="toggle"><input type="checkbox" id="conv-smartcolor" /><span>Smart Color (Kaleido 3)</span></label>
-                  <label class="toggle"><input type="checkbox" id="conv-autolevels" checked /><span>Auto-Levels (pretos puros)</span></label>
-                  <label class="toggle"><input type="checkbox" id="conv-antimoire" checked /><span>Anti-Moiré / Descreen</span></label>
-                  <label class="toggle"><input type="checkbox" id="conv-eink4bit" /><span>Quantização 4-bit (16 tons)</span></label>
-                  <label class="toggle"><input type="checkbox" id="conv-dither" /><span>Dithering Floyd-Steinberg</span></label>
-                  <label class="toggle"><input type="checkbox" id="conv-webtoon" checked /><span>Fatiador de Webtoon</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-grayscale" checked /><span>Escala de cinza (E-Ink)</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-smartcolor" /><span>Manter páginas coloridas</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-autolevels" checked /><span>Realçar contraste do papel</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-antimoire" checked /><span>Reduzir padrão de retículas</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-eink4bit" /><span>Paleta 16 tons de cinza</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-dither" /><span>Suavização de tons (Dithering)</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-webtoon" checked /><span>Fatiar tiras longas (Webtoon)</span></label>
                   <label class="toggle"><input type="checkbox" id="conv-removeblank" /><span>Remover páginas em branco</span></label>
-                  <label class="toggle"><input type="checkbox" id="conv-panelsplit" /><span>Quadro-a-Quadro (6")</span></label>
-                  <label class="toggle"><input type="checkbox" id="conv-comicinfo" checked /><span>Embutir ComicInfo.xml</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-panelsplit" /><span>Dividir quadro a quadro (telas 6")</span></label>
+                  <label class="toggle"><input type="checkbox" id="conv-comicinfo" checked /><span>Incluir metadados no arquivo</span></label>
                 </div>
 
                 <div class="form-row">
@@ -457,7 +457,7 @@
                     <input type="number" id="conv-quality" class="input" min="10" max="100" value="88" />
                   </div>
                   <div class="form-group">
-                    <label for="conv-maxmb">Auto-Split (MB)</label>
+                    <label for="conv-maxmb">Dividir acima de (MB)</label>
                     <input type="number" id="conv-maxmb" class="input" step="10" placeholder="180" />
                   </div>
                 </div>
@@ -554,17 +554,17 @@
         </header>
 
         <div class="subtabs" data-subtab-group="explore">
-          <button class="subtab active" data-subtab="explore-connectors">Conectores</button>
+          <button class="subtab active" data-subtab="explore-connectors">Fontes &amp; Servidores</button>
           <button class="subtab" data-subtab="explore-opds">Catálogos OPDS</button>
           <button class="subtab" data-subtab="explore-monitor">Monitor de Séries</button>
-          <button class="subtab" data-subtab="explore-repos">Repositórios &amp; SDK</button>
+          <button class="subtab" data-subtab="explore-repos">Fontes Externas</button>
         </div>
 
         <!-- SUB-PANE 1: CONNECTORS -->
         <div class="subpane active" id="pane-explore-connectors">
           <div class="card">
             <div class="row-between">
-              <div><strong>Conectores Carregados</strong> <span class="small muted">(pasta <code id="plugins-dir-path">plugins/</code>)</span></div>
+              <div><strong>Fontes Disponíveis</strong> <span class="small muted">(pasta <code id="plugins-dir-path">plugins/</code>)</span></div>
             </div>
             <div id="plugin-errors" class="alert-box hidden"></div>
             <div id="connectors-list" class="connector-cards"></div>
@@ -653,14 +653,14 @@
           </div>
         </div>
 
-        <!-- SUB-PANE 4: REPOS & SDK -->
+        <!-- SUB-PANE 4: REPOS -->
         <div class="subpane" id="pane-explore-repos">
           <div class="card">
-            <h3>Repositórios de Plugins (<code>index.json</code>)</h3>
-            <p class="small muted mb-12">Adicione qualquer URL ou caminho local de um manifesto <code>index.json</code> compatível com o SDK KomaHub (verificação SHA-256 opcional).</p>
+            <h3>Repositórios de Extensões</h3>
+            <p class="small muted mb-12">Adicione o endereço ou caminho de um catálogo de extensões compatível para instalar novos conectores em 1 clique.</p>
             <div class="form-row">
-              <div class="form-group"><label for="repo-name">Nome</label><input type="text" id="repo-name" class="input" placeholder="Ex: Meus Plugins" /></div>
-              <div class="form-group grow-2"><label for="repo-url">URL ou caminho do index.json</label><input type="text" id="repo-url" class="input" placeholder="https://.../index.json ou C:\repos\index.json" /></div>
+              <div class="form-group"><label for="repo-name">Nome</label><input type="text" id="repo-name" class="input" placeholder="Ex: Minhas Extensões" /></div>
+              <div class="form-group grow-2"><label for="repo-url">Endereço do catálogo (index.json)</label><input type="text" id="repo-url" class="input" placeholder="https://.../index.json ou C:\repos\index.json" /></div>
               <div class="form-group align-end"><button class="btn btn-primary" id="btn-add-repo">Adicionar</button></div>
             </div>
             <div id="plugin-repos-list" class="chip-row"></div>
@@ -671,19 +671,17 @@
               </div>
               <div id="repo-catalog-items" class="connector-cards"></div>
             </div>
-          </div>
 
-          <div class="card mt-16">
-            <h3>SDK de Plugins (Python &amp; CLI JSON-RPC)</h3>
-            <p class="small muted mb-12">Coloque arquivos <code>*.py</code> ou <code>*.plugin.json</code> na pasta <code>plugins/</code> para estender o KomaHub em qualquer linguagem.</p>
-            <pre class="code-box"># 1) Python (plugins/meu_conector.py)
+            <details class="advanced-drawer mt-16">
+              <summary>Para desenvolvedores: criar seu próprio conector</summary>
+              <div class="advanced-drawer-body">
+                <p class="small muted mb-8">Coloque arquivos <code>*.py</code> ou <code>*.plugin.json</code> na pasta <code>plugins/</code>.</p>
+                <pre class="code-box"># Python (plugins/meu_conector.py)
 from komahub.connectors.base import BaseConnector, PluginManifest, PluginConfigField
 class MeuConector(BaseConnector):
-    manifest = PluginManifest(id="meu_id", name="Meu Conector", config_schema=[PluginConfigField(key="url", label="URL")])
-
-# 2) Qualquer linguagem via CLI/JSON-RPC (plugins/meu_cli.plugin.json)
-{"id":"meu_cli","name":"Conector CLI","command":["node","worker.js"],"config_schema":[]}
-# stdin: {"action":"search|list_chapters|fetch_chapter","config":{...}} -> stdout: JSON</pre>
+    manifest = PluginManifest(id="meu_id", name="Meu Conector", config_schema=[PluginConfigField(key="url", label="Endereço")])</pre>
+              </div>
+            </details>
           </div>
         </div>
       </section>
@@ -692,42 +690,41 @@ class MeuConector(BaseConnector):
       <section class="view" id="view-koreader">
         <header class="view-header">
           <div>
-            <h1>KOReader, OPDS-PSE &amp; Sync</h1>
-            <p>Conecte seu e-reader no Wi-Fi em segundos, baixe capítulos já otimizados sob demanda e sincronize páginas.</p>
+            <h1>KOReader &amp; E-Readers</h1>
+            <p>Conecte seu e-reader no Wi-Fi em segundos, baixe capítulos já otimizados e sincronize sua página atual.</p>
           </div>
           <div class="header-actions">
-            <a href="/api/koreader/profile.lua" class="btn btn-primary">Baixar Perfil Mangá (.lua)</a>
-            <button class="btn btn-secondary" data-jump-setting="cfg-automation">Watch Folder &amp; USB &rarr;</button>
+            <a href="/api/koreader/profile.lua" class="btn btn-primary">Baixar Perfil de Mangá</a>
+            <button class="btn btn-secondary" data-jump-setting="cfg-automation">Pasta Automática &amp; USB &rarr;</button>
           </div>
         </header>
 
         <div class="koreader-grid">
           <div class="card">
-            <h3>1. Catálogo OPDS Principal + QR Code</h3>
+            <h3>1. Catálogo Wi-Fi (OPDS) + QR Code</h3>
             <div class="copy-box">
               <code id="kr-opds-url">http://...</code>
               <button class="btn btn-primary btn-xs" id="btn-copy-opds">Copiar</button>
             </div>
             <div class="qr-container" id="kr-qr-box"></div>
             <div class="quick-links">
-              <a href="/opds" target="_blank" class="btn btn-ghost btn-xs">XML /opds</a>
+              <a href="/opds" target="_blank" class="btn btn-ghost btn-xs">Catálogo Principal</a>
               <a href="/opds/categories" target="_blank" class="btn btn-ghost btn-xs">Categorias</a>
               <a href="/opds/reading-lists" target="_blank" class="btn btn-ghost btn-xs">Listas</a>
-              <a href="/opds/presets" target="_blank" class="btn btn-ghost btn-xs">Presets</a>
-              <a href="/docs" target="_blank" class="btn btn-ghost btn-xs">Swagger API</a>
+              <a href="/opds/presets" target="_blank" class="btn btn-ghost btn-xs">Por Dispositivo</a>
             </div>
-            <p class="small muted mt-12"><strong>OPDS-PSE 1.1 Streaming ativo:</strong> apps compatíveis podem ler página a página sem baixar o arquivo inteiro.</p>
+            <p class="small muted mt-12">Leitura página a página por streaming ativada automaticamente para aplicativos compatíveis.</p>
           </div>
 
           <div class="card">
-            <h3>2. OPDS Dinâmico Sob Demanda</h3>
-            <p class="small muted mb-12">Cadastre a URL do seu aparelho no KOReader/Kobo: capítulos são convertidos sob demanda com cache em disco.</p>
+            <h3>2. Otimização Automática por Dispositivo</h3>
+            <p class="small muted mb-12">Cadastre o endereço do seu aparelho no KOReader ou Kobo: cada capítulo é otimizado na hora em que você toca para baixar.</p>
             <div id="dynamic-opds-list" class="list-stack"></div>
           </div>
         </div>
 
         <div class="card mt-16">
-          <h3>3. Servidor de Progresso KOReader (<code>kosync</code>)</h3>
+          <h3>3. Sincronização de Progresso no KOReader</h3>
           <p class="small muted">No KOReader: <strong>Ferramentas &rarr; Sincronização de progresso &rarr; Servidor personalizado</strong>:</p>
           <div class="copy-box">
             <code id="kr-kosync-url">http://...</code>
@@ -920,13 +917,13 @@ class MeuConector(BaseConnector):
           <div class="settings-grid">
             <div class="card">
               <div class="card-header">
-                <h3>Watch Folder Automático</h3>
+                <h3>Importação Automática por Pasta</h3>
                 <span class="tag" id="watch-daemon-badge">Manual</span>
               </div>
-              <p class="small muted mb-12">Importa automaticamente arquivos novos (.cbz, .cb7, .cbr, .epub, .pdf, pastas) deduplicados via SHA-256.</p>
+              <p class="small muted mb-12">Importa automaticamente arquivos novos (.cbz, .cb7, .cbr, .epub, .pdf ou pastas de imagens) sem criar duplicatas.</p>
               <div class="form-row">
                 <div class="form-group grow-2">
-                  <label for="watch-folder-input">Pasta Monitorada (vazio = data/watch)</label>
+                  <label for="watch-folder-input">Pasta Monitorada (vazio = pasta padrão)</label>
                   <input type="text" id="watch-folder-input" class="input" placeholder="data/watch" />
                 </div>
                 <div class="form-group" style="max-width:120px;">
@@ -936,20 +933,20 @@ class MeuConector(BaseConnector):
               </div>
               <div class="toggles-grid">
                 <label class="toggle"><input type="checkbox" id="watch-enabled-toggle" /><span>Monitorar em segundo plano</span></label>
-                <label class="toggle"><input type="checkbox" id="watch-autoconv-toggle" /><span>Auto-converter ao importar</span></label>
+                <label class="toggle"><input type="checkbox" id="watch-autoconv-toggle" /><span>Otimizar automaticamente ao importar</span></label>
               </div>
               <div class="form-row">
-                <div class="form-group"><label for="watch-preset-select">Preset</label><select id="watch-preset-select" class="input"></select></div>
+                <div class="form-group"><label for="watch-preset-select">Dispositivo</label><select id="watch-preset-select" class="input"></select></div>
                 <div class="form-group">
                   <label for="watch-format-select">Formato</label>
                   <select id="watch-format-select" class="input">
                     <option value="cbz">CBZ</option><option value="kepub">KEPUB</option><option value="epub">EPUB</option><option value="pdf">PDF</option>
                   </select>
                 </div>
-                <div class="form-group"><label for="watch-copy-target-select">Auto-Copiar USB</label><select id="watch-copy-target-select" class="input"></select></div>
+                <div class="form-group"><label for="watch-copy-target-select">Copiar para USB</label><select id="watch-copy-target-select" class="input"></select></div>
               </div>
               <div class="btn-group">
-                <button class="btn btn-primary btn-sm" id="btn-save-watch-auto">Salvar Watch Folder</button>
+                <button class="btn btn-primary btn-sm" id="btn-save-watch-auto">Salvar Automação</button>
                 <button class="btn btn-secondary btn-sm" id="btn-watch-scan-panel">Escanear Agora</button>
               </div>
               <div class="small muted mt-12">Pasta ativa: <code id="watch-dir-path">data/watch</code></div>
@@ -989,7 +986,7 @@ class MeuConector(BaseConnector):
           <div class="settings-grid">
             <div class="card">
               <h3>Backup &amp; Perfis Locais</h3>
-              <p class="small muted mb-12">Exporte um arquivo ZIP portável contendo backup consistente do banco SQLite + snapshot JSON de todos os metadados.</p>
+              <p class="small muted mb-12">Baixe uma cópia completa da sua biblioteca, listas de leitura, metadados e histórico em um único arquivo <code>.zip</code>.</p>
               <a class="btn btn-primary btn-sm" href="/api/backup/export">Baixar Backup Completo (.zip)</a>
 
               <div class="subpanel">
@@ -1209,6 +1206,22 @@ class MeuConector(BaseConnector):
         <div class="form-group"><label for="addlist-chapter-select">Escopo</label><select id="addlist-chapter-select" class="input"></select></div>
         <div class="form-group"><label for="addlist-note">Nota (opcional)</label><input type="text" id="addlist-note" class="input" /></div>
         <button class="btn btn-primary btn-block mt-12" id="btn-confirm-add-list">Adicionar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: COVER ZOOM LIGHTBOX -->
+  <div class="modal-backdrop hidden" id="modal-cover-zoom">
+    <div class="modal modal-cover-zoom">
+      <div class="modal-header">
+        <div style="min-width:0;">
+          <h3 id="cover-zoom-title" class="truncate">Capa</h3>
+          <div class="small muted truncate" id="cover-zoom-sub"></div>
+        </div>
+        <button class="icon-btn" data-close-modal="modal-cover-zoom">&times;</button>
+      </div>
+      <div class="cover-zoom-body">
+        <img id="cover-zoom-img" class="cover-zoom-img" alt="Capa ampliada" />
       </div>
     </div>
   </div>

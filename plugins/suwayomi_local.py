@@ -59,32 +59,30 @@ query GetMangaChapters($mangaId: Int!) {
   manga(id: $mangaId) {
     id
     title
-    chapters(orderBy: SOURCE_ORDER, orderByType: ASC) {
+    chapters {
       nodes {
         id
         name
         chapterNumber
         pageCount
         isDownloaded
+        sourceOrder
       }
     }
   }
 }
 """
 
-_CHAPTERS_QUERY_ALT = """
-query GetMangaChaptersAlt($mangaId: Int!) {
-  manga(id: $mangaId) {
-    id
-    title
-    chapters(order: [{ by: SOURCE_ORDER, byType: ASC }]) {
-      nodes {
-        id
-        name
-        chapterNumber
-        pageCount
-        isDownloaded
-      }
+_CHAPTERS_QUERY_TOP = """
+query GetChaptersByManga($mangaId: Int!) {
+  chapters(condition: { mangaId: $mangaId }) {
+    nodes {
+      id
+      name
+      chapterNumber
+      pageCount
+      isDownloaded
+      sourceOrder
     }
   }
 }
@@ -110,10 +108,10 @@ mutation FetchChapterPagesAlt($chapterId: Int!) {
 class SuwayomiLocalPlugin(BaseConnector):
     manifest = PluginManifest(
         id="suwayomi_local",
-        name="Suwayomi-Server (Biblioteca Local GraphQL)",
-        version="1.0.0",
-        description="Conecta à sua instância local do Suwayomi-Server (/api/graphql) para importar obras da sua biblioteca local para o KomaHub.",
-        author="KomaHub SDK",
+        name="Suwayomi-Server (Biblioteca Local)",
+        version="1.1.0",
+        description="Importa obras já salvas na sua biblioteca local do Suwayomi-Server para o KomaHub.",
+        author="KomaHub",
         languages=["multi"],
         builtin=False,
         supports_search=True,
@@ -121,7 +119,7 @@ class SuwayomiLocalPlugin(BaseConnector):
         config_schema=[
             PluginConfigField(
                 key="url",
-                label="URL do Suwayomi-Server Local",
+                label="Endereço do Suwayomi-Server",
                 type="text",
                 default="http://127.0.0.1:4567",
                 required=True,
@@ -129,7 +127,7 @@ class SuwayomiLocalPlugin(BaseConnector):
             ),
             PluginConfigField(
                 key="username",
-                label="Usuário (se Basic Auth estiver ativo)",
+                label="Usuário (opcional)",
                 type="text",
                 default="",
             ),
@@ -141,7 +139,7 @@ class SuwayomiLocalPlugin(BaseConnector):
             ),
             PluginConfigField(
                 key="only_downloaded",
-                label="Listar apenas capítulos já baixados no Suwayomi",
+                label="Mostrar apenas capítulos já baixados no Suwayomi",
                 type="boolean",
                 default=False,
             ),
@@ -175,8 +173,12 @@ class SuwayomiLocalPlugin(BaseConnector):
                 body = resp.json()
                 if not body.get("errors") and body.get("data"):
                     return body["data"]
-                last_err = str(body.get("errors") or "Resposta GraphQL inválida")
-        raise RuntimeError(f"Erro GraphQL no Suwayomi-Server: {last_err}")
+                errs = body.get("errors")
+                if isinstance(errs, list) and errs and isinstance(errs[0], dict):
+                    last_err = str(errs[0].get("message") or "Resposta inválida do servidor.")
+                else:
+                    last_err = str(errs or "Resposta inválida do servidor.")
+        raise RuntimeError(f"Não foi possível consultar o Suwayomi-Server: {last_err}")
 
     def _abs_url(self, path: str | None) -> str | None:
         if not path:
@@ -211,11 +213,16 @@ class SuwayomiLocalPlugin(BaseConnector):
 
     async def list_chapters(self, work_id: str) -> list[ConnectorChapterItem]:
         data = await self._graphql(
-            [_CHAPTERS_QUERY, _CHAPTERS_QUERY_ALT],
+            [_CHAPTERS_QUERY, _CHAPTERS_QUERY_TOP],
             variables={"mangaId": int(work_id)},
         )
-        manga = data.get("manga") or {}
-        nodes = (manga.get("chapters") or {}).get("nodes") or []
+        manga = data.get("manga")
+        if isinstance(manga, dict):
+            nodes = (manga.get("chapters") or {}).get("nodes") or []
+        else:
+            nodes = (data.get("chapters") or {}).get("nodes") or []
+
+        nodes = sorted(nodes, key=lambda c: (int(c.get("sourceOrder") or 0), float(c.get("chapterNumber") or 0)))
         only_dl = bool(self.get_config("only_downloaded", False))
 
         chapters: list[ConnectorChapterItem] = []

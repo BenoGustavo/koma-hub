@@ -24,21 +24,21 @@ from komahub.services.importer import ARCHIVE_EXTENSIONS, infer_chapter_number
 class LocalInboxPlugin(BaseConnector):
     manifest = PluginManifest(
         id="local_inbox_example",
-        name="Pasta Inbox Local (Plugin Configurável)",
+        name="Pasta do Computador",
         version="1.1.0",
-        description="Escaneia qualquer pasta de biblioteca/downloads no seu PC (padrão: data/inbox/) como fonte pesquisável e monitorável.",
-        author="KomaHub SDK",
+        description="Lê qualquer pasta de mangás no seu PC como fonte pesquisável e monitorável.",
+        author="KomaHub",
         languages=["pt-BR", "multi"],
         builtin=False,
         supports_search=True,
         config_schema=[
             PluginConfigField(
                 key="inbox_dir",
-                label="Pasta Raiz das Obras",
+                label="Pasta das Obras",
                 type="text",
                 default="",
-                placeholder="Deixe vazio para usar data/inbox/ ou informe ex: D:\\Mangas",
-                description="Cada subpasta dentro deste diretório aparece como uma obra pesquisável.",
+                placeholder="Vazio usa data/inbox ou informe ex: D:\\Mangas",
+                description="Cada subpasta dentro deste diretório aparece como uma obra.",
             ),
         ],
     )

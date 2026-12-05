@@ -21,10 +21,10 @@ class UnifiedOpdsConnector(BaseConnector):
 
     manifest = PluginManifest(
         id="saved_opds_catalogs",
-        name="Catálogos OPDS Salvos (Busca Unificada)",
+        name="Catálogos OPDS Salvos",
         version="1.0.0",
-        description="Pesquisa, importa e monitora obras diretamente de todos os servidores OPDS (Komga, Kavita, Calibre, bibliotecas públicas) salvos na aba Catálogos OPDS.",
-        author="KomaHub Built-in",
+        description="Pesquisa e importa obras de todos os catálogos OPDS que você salvou.",
+        author="KomaHub",
         languages=["multi"],
         builtin=True,
         supports_search=True,

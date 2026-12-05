@@ -26,10 +26,10 @@ from komahub.services.opds_client import browse_opds_url
 class StumpLocalPlugin(BaseConnector):
     manifest = PluginManifest(
         id="stump_local",
-        name="Stump (Servidor Pessoal Rust)",
+        name="Stump (Servidor Local)",
         version="1.0.0",
-        description="Conecta à sua instância pessoal do Stump via OPDS v2.0 ou v1.2 (HTTP Basic Auth).",
-        author="KomaHub SDK",
+        description="Conecta à sua biblioteca pessoal do Stump para buscar e importar obras.",
+        author="KomaHub",
         languages=["multi"],
         builtin=False,
         supports_search=True,
@@ -37,7 +37,7 @@ class StumpLocalPlugin(BaseConnector):
         config_schema=[
             PluginConfigField(
                 key="url",
-                label="URL do Servidor Stump",
+                label="Endereço do Stump",
                 type="text",
                 default="http://127.0.0.1:10801",
                 required=True,
@@ -45,7 +45,7 @@ class StumpLocalPlugin(BaseConnector):
             ),
             PluginConfigField(
                 key="opds_version",
-                label="Versão OPDS do Stump",
+                label="Versão do Catálogo",
                 type="select",
                 default="v2.0",
                 options=["v2.0", "v1.2"],

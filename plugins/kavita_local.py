@@ -25,10 +25,10 @@ from komahub.services.opds_client import browse_opds_url
 class KavitaLocalPlugin(BaseConnector):
     manifest = PluginManifest(
         id="kavita_local",
-        name="Kavita (Servidor Pessoal)",
+        name="Kavita (Servidor Local)",
         version="1.0.0",
-        description="Conecta à sua instância pessoal do Kavita usando a Auth/OPDS Key oficial (User Settings -> Auth Keys).",
-        author="KomaHub SDK",
+        description="Conecta à sua biblioteca pessoal do Kavita usando sua chave de acesso.",
+        author="KomaHub",
         languages=["multi"],
         builtin=False,
         supports_search=True,
@@ -36,7 +36,7 @@ class KavitaLocalPlugin(BaseConnector):
         config_schema=[
             PluginConfigField(
                 key="url",
-                label="URL do Servidor Kavita",
+                label="Endereço do Kavita",
                 type="text",
                 default="http://127.0.0.1:5000",
                 required=True,
@@ -44,11 +44,11 @@ class KavitaLocalPlugin(BaseConnector):
             ),
             PluginConfigField(
                 key="api_key",
-                label="Kavita OPDS / Auth Key",
+                label="Chave de Acesso do Kavita",
                 type="password",
                 default="",
                 required=True,
-                placeholder="Copie em Kavita -> User Settings -> Auth Keys",
+                placeholder="Copie nas configurações do seu perfil no Kavita",
             ),
         ],
     )

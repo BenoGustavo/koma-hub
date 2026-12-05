@@ -24,10 +24,10 @@ from komahub.models import ConnectorChapterItem, ConnectorSearchItem
 class KomgaLocalPlugin(BaseConnector):
     manifest = PluginManifest(
         id="komga_local",
-        name="Komga (Servidor Pessoal REST)",
+        name="Komga (Servidor Local)",
         version="1.1.0",
-        description="Conecta em um servidor Komga pessoal via API REST. Configure URL e API Key direto na interface Web.",
-        author="KomaHub SDK",
+        description="Conecta à sua biblioteca pessoal do Komga para importar séries e volumes.",
+        author="KomaHub",
         languages=["multi"],
         builtin=False,
         supports_search=True,
@@ -35,7 +35,7 @@ class KomgaLocalPlugin(BaseConnector):
         config_schema=[
             PluginConfigField(
                 key="url",
-                label="URL do Servidor Komga",
+                label="Endereço do Komga",
                 type="text",
                 default="http://127.0.0.1:25600",
                 required=True,
@@ -43,20 +43,20 @@ class KomgaLocalPlugin(BaseConnector):
             ),
             PluginConfigField(
                 key="api_key",
-                label="API Key (Komga >= 1.14)",
+                label="Chave de Acesso (API Key)",
                 type="password",
                 default="",
-                placeholder="Opcional se usar usuário/senha",
+                placeholder="Opcional se usar usuário e senha",
             ),
             PluginConfigField(
                 key="username",
-                label="Usuário / E-mail (alternativo)",
+                label="Usuário / E-mail (opcional)",
                 type="text",
                 default="",
             ),
             PluginConfigField(
                 key="password",
-                label="Senha (alternativo)",
+                label="Senha (opcional)",
                 type="password",
                 default="",
             ),
