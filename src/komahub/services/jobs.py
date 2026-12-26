@@ -6,7 +6,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -174,7 +174,11 @@ class JobManager:
         with self._lock:
             return [self._jobs[jid] for jid in self._order if jid in self._jobs]
 
-    def submit_convert(self, req: ConvertRequest) -> JobOut:
+    def submit_convert(
+        self,
+        req: ConvertRequest,
+        on_complete: Callable[[JobOut], None] | None = None,
+    ) -> JobOut:
         series = self.db.get_series(req.series_id)
         if not series:
             raise ValueError(f"Série {req.series_id} não encontrada.")
@@ -202,6 +206,13 @@ class JobManager:
                     message=f"Concluído: {exp['file_name']}{part_note} ({exp['savings_percent']:+.1f}% economia)",
                     result_export_ids=[int(i) for i in part_ids],
                 )
+                if on_complete is not None:
+                    finished = self.get_job(job.id)
+                    if finished is not None:
+                        try:
+                            on_complete(finished)
+                        except Exception:
+                            pass
             except JobCancelledError:
                 self._update_job(job.id, status="cancelled", message="Cancelado pelo usuário.")
             except Exception as exc:

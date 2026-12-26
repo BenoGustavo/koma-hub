@@ -30,6 +30,7 @@ class AutoWatchService:
         self.db = db
         self.jobs = jobs
         self._lock = threading.Lock()
+        self._run_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._wakeup_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -99,6 +100,19 @@ class AutoWatchService:
     def run_once(self, folder_override: str | None = None, sync_convert: bool = False) -> dict[str, Any]:
         cfg = self.get_config()
         target_folder = folder_override or (cfg.folder_path.strip() or None)
+        if not self._run_lock.acquire(blocking=False):
+            return {
+                "watch_dir": target_folder or str(self.settings.watch_dir),
+                "imported_count": 0,
+                "skipped_count": 0,
+                "error_count": 0,
+                "imported": [],
+                "errors": [],
+                "triggered_job_ids": [],
+                "auto_export_ids": [],
+                "auto_copied_files": [],
+                "already_running": True,
+            }
 
         try:
             res = scan_watch_folder(self.settings, self.db, folder_path=target_folder)
@@ -130,10 +144,13 @@ class AutoWatchService:
                                 cp = copy_exports_to_destination(self.db, part_ids, Path(tgt["path"]))
                                 copied_files.extend(f["destination"] for f in cp["files"])
                     else:
-                        job = self.jobs.submit_convert(conv_req)
+                        post_copy = (
+                            self._make_post_copy_callback(cfg.auto_copy_target_id)
+                            if cfg.auto_copy_target_id is not None
+                            else None
+                        )
+                        job = self.jobs.submit_convert(conv_req, on_complete=post_copy)
                         triggered_jobs.append(job.id)
-                        if cfg.auto_copy_target_id is not None:
-                            self._schedule_post_copy(job.id, cfg.auto_copy_target_id)
 
             with self._lock:
                 self._last_run_at = _utc_now()
@@ -150,25 +167,16 @@ class AutoWatchService:
                 self._last_run_at = _utc_now()
                 self._last_error = str(exc)
             raise
+        finally:
+            self._run_lock.release()
 
-    def _schedule_post_copy(self, job_id: str, target_id: int) -> None:
-        """Wait for a background conversion job to finish and copy its output to the configured USB/sync target."""
-        def waiter() -> None:
-            for _ in range(600):
-                if self._stop_event.is_set():
-                    return
-                j = self.jobs.get_job(job_id)
-                if not j or j.status == "failed":
-                    return
-                if j.status == "completed":
-                    if j.result_export_ids:
-                        tgt = self.db.get_export_target(target_id)
-                        if tgt and Path(tgt["path"]).exists():
-                            try:
-                                copy_exports_to_destination(self.db, j.result_export_ids, Path(tgt["path"]))
-                            except Exception:
-                                pass
-                    return
-                self._stop_event.wait(timeout=0.5)
+    def _make_post_copy_callback(self, target_id: int):
+        """Copy completed conversion exports to the configured USB/sync target without polling or timeouts."""
+        def on_complete(job) -> None:
+            if not job.result_export_ids:
+                return
+            tgt = self.db.get_export_target(target_id)
+            if tgt and Path(tgt["path"]).exists():
+                copy_exports_to_destination(self.db, job.result_export_ids, Path(tgt["path"]))
 
-        threading.Thread(target=waiter, name=f"komahub-postcopy-{job_id}", daemon=True).start()
+        return on_complete

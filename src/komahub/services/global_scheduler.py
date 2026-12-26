@@ -34,6 +34,7 @@ class GlobalMonitorScheduler:
         self.registry = registry
         self.jobs = jobs
         self._lock = threading.Lock()
+        self._run_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._wakeup_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -100,6 +101,14 @@ class GlobalMonitorScheduler:
             self._wakeup_event.clear()
 
     async def run_once(self) -> dict[str, Any]:
+        if not self._run_lock.acquire(blocking=False):
+            return {
+                "checked": 0,
+                "total_new_chapters": 0,
+                "watches": [],
+                "queued_import_jobs": [],
+                "already_running": True,
+            }
         cfg = self.get_config()
         try:
             summary = await check_all_watches(self.db, self.registry)
@@ -137,3 +146,5 @@ class GlobalMonitorScheduler:
                 self._last_run_at = _utc_now()
                 self._last_error = str(exc)
             raise
+        finally:
+            self._run_lock.release()
