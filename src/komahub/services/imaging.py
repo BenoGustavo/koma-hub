@@ -785,55 +785,6 @@ def process_page_image_with_meta(
         return processed
 
 
-def process_page_image(
-    source_path: Path,
-    *,
-    auto_crop: bool,
-    crop_threshold: int,
-    spread_mode: SpreadMode,
-    grayscale: bool,
-    contrast: float,
-    gamma: float,
-    max_width: int | None,
-    max_height: int | None,
-    crop_black_borders: bool = False,
-    preserve_color_pages: bool = False,
-    eink_4bit: bool = False,
-    dither: bool = False,
-    auto_levels: bool = False,
-    anti_moire: bool = False,
-    remove_blank_pages: bool = False,
-    slice_webtoon: bool = False,
-    panel_split: bool = False,
-    reading_direction: ReadingDirection = ReadingDirection.RTL,
-) -> list[Image.Image]:
-    """Full per-page image processing pipeline returning 0+ processed PIL images."""
-    return [
-        img
-        for img, _ in process_page_image_with_meta(
-            source_path,
-            auto_crop=auto_crop,
-            crop_threshold=crop_threshold,
-            spread_mode=spread_mode,
-            grayscale=grayscale,
-            contrast=contrast,
-            gamma=gamma,
-            max_width=max_width,
-            max_height=max_height,
-            crop_black_borders=crop_black_borders,
-            preserve_color_pages=preserve_color_pages,
-            eink_4bit=eink_4bit,
-            dither=dither,
-            auto_levels=auto_levels,
-            anti_moire=anti_moire,
-            remove_blank_pages=remove_blank_pages,
-            slice_webtoon=slice_webtoon,
-            panel_split=panel_split,
-            reading_direction=reading_direction,
-        )
-    ]
-
-
 def preview_single_page(
     source_path: Path,
     *,
@@ -869,25 +820,28 @@ def preview_single_page(
         thumb.save(orig_preview_buf, format="JPEG", quality=85)
         orig_data_uri = "data:image/jpeg;base64," + base64.b64encode(orig_preview_buf.getvalue()).decode("ascii")
 
-    processed_list = process_page_image(
-        source_path,
-        auto_crop=auto_crop,
-        crop_black_borders=crop_black_borders,
-        crop_threshold=crop_threshold,
-        spread_mode=spread_mode,
-        slice_webtoon=slice_webtoon,
-        panel_split=panel_split,
-        grayscale=grayscale,
-        preserve_color_pages=preserve_color_pages,
-        eink_4bit=eink_4bit,
-        dither=dither,
-        auto_levels=auto_levels,
-        anti_moire=anti_moire,
-        contrast=contrast,
-        gamma=gamma,
-        max_width=max_width,
-        max_height=max_height,
-    )
+    processed_list = [
+        img
+        for img, _ in process_page_image_with_meta(
+            source_path,
+            auto_crop=auto_crop,
+            crop_black_borders=crop_black_borders,
+            crop_threshold=crop_threshold,
+            spread_mode=spread_mode,
+            slice_webtoon=slice_webtoon,
+            panel_split=panel_split,
+            grayscale=grayscale,
+            preserve_color_pages=preserve_color_pages,
+            eink_4bit=eink_4bit,
+            dither=dither,
+            auto_levels=auto_levels,
+            anti_moire=anti_moire,
+            contrast=contrast,
+            gamma=gamma,
+            max_width=max_width,
+            max_height=max_height,
+        )
+    ]
 
     after_variants: list[dict[str, Any]] = []
     total_after_bytes = 0

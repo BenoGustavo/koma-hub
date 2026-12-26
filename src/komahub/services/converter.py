@@ -35,7 +35,6 @@ from komahub.services.imaging import (
     encode_image,
     get_preset,
     list_sorted_images,
-    process_page_image,
     process_page_image_with_meta,
 )
 
@@ -538,7 +537,7 @@ def convert_and_export(
         if vol_cover_rec and vol_cover_rec.get("cover_path"):
             vol_cover_file = Path(vol_cover_rec["cover_path"])
             if vol_cover_file.exists():
-                cov_variants = process_page_image(
+                cov_variants = process_page_image_with_meta(
                     vol_cover_file,
                     auto_crop=False,
                     crop_black_borders=False,
@@ -560,7 +559,7 @@ def convert_and_export(
                     max_height=max_height,
                 )
                 if cov_variants:
-                    cov_img = cov_variants[0]
+                    cov_img = cov_variants[0][0]
                     cov_label = f"Capa — Vol. {req.volume}"
                     cov_encoding = (
                         ImageEncoding.PNG
