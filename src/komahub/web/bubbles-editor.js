@@ -27,6 +27,7 @@
     imageW: 0,
     imageH: 0,
     imageLoadToken: 0,
+    sessionToken: 0,
     drawRect: { x: 0, y: 0, w: 0, h: 0 },
     interaction: null,
     dragListIdx: -1,
@@ -444,23 +445,27 @@
 
     const maxW = Math.max(240, wrap.clientWidth - 24);
     const maxH = Math.max(240, wrap.clientHeight - 24);
+    let nextW;
+    let nextH;
     if (!ui.image) {
-      canvas.width = Math.min(600, maxW);
-      canvas.height = Math.min(400, maxH);
-      ui.drawRect = { x: 0, y: 0, w: canvas.width, h: canvas.height };
-      return canvas;
+      nextW = Math.min(600, maxW);
+      nextH = Math.min(400, maxH);
+    } else {
+      const ratio = ui.imageW / Math.max(1, ui.imageH);
+      let drawW = maxW;
+      let drawH = drawW / ratio;
+      if (drawH > maxH) {
+        drawH = maxH;
+        drawW = drawH * ratio;
+      }
+      nextW = Math.max(1, Math.round(drawW));
+      nextH = Math.max(1, Math.round(drawH));
     }
-
-    const ratio = ui.imageW / Math.max(1, ui.imageH);
-    let drawW = maxW;
-    let drawH = drawW / ratio;
-    if (drawH > maxH) {
-      drawH = maxH;
-      drawW = drawH * ratio;
+    if (canvas.width !== nextW || canvas.height !== nextH) {
+      canvas.width = nextW;
+      canvas.height = nextH;
     }
-    canvas.width = Math.max(1, Math.round(drawW));
-    canvas.height = Math.max(1, Math.round(drawH));
-    ui.drawRect = { x: 0, y: 0, w: canvas.width, h: canvas.height };
+    ui.drawRect = { x: 0, y: 0, w: nextW, h: nextH };
     return canvas;
   }
 
@@ -574,11 +579,16 @@
     const dpr = window.devicePixelRatio || 1;
     const cssW = Math.max(200, canvas.clientWidth || 296);
     const cssH = Math.max(140, canvas.clientHeight || 170);
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
+    const nextW = Math.round(cssW * dpr);
+    const nextH = Math.round(cssH * dpr);
+    if (canvas.width !== nextW || canvas.height !== nextH) {
+      canvas.width = nextW;
+      canvas.height = nextH;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
 
     ctx.fillStyle = getCssToken("--surface-input", "#0e1015");
     ctx.fillRect(0, 0, cssW, cssH);
@@ -1060,6 +1070,8 @@
 
   function requestClose() {
     if (!confirmDiscardIfDirty()) return;
+    ui.sessionToken += 1;
+    ui.imageLoadToken += 1;
     setDirty(false);
     setAddMode(false);
     if (typeof window.closeModal === "function") {
@@ -1070,6 +1082,8 @@
   }
 
   async function openSession(mode, targetIdOrPath, title) {
+    const token = ++ui.sessionToken;
+    ui.imageLoadToken += 1;
     ui.mode = mode;
     ui.chapterId = mode === "chapter" ? targetIdOrPath : null;
     ui.exportId = mode === "export" ? targetIdOrPath : null;
@@ -1095,6 +1109,7 @@
 
     try {
       const resp = await fetchCurrentMap();
+      if (token !== ui.sessionToken) return;
       ui.pageCount = Math.max(1, Number(resp.page_count) || 1);
       ui.direction = resp.direction === "ltr" ? "ltr" : "rtl";
       ui.pagesMap = (resp.data && resp.data.pages) || {};
@@ -1102,6 +1117,7 @@
       if (dirSel) dirSel.value = ui.direction;
       loadEditorPage(1, { force: true });
     } catch (err) {
+      if (token !== ui.sessionToken) return;
       notify(err.message || "Falha ao carregar mapa de balões.", "error");
       requestClose();
     }
