@@ -294,6 +294,7 @@
                   <span class="small muted" id="vol-suggestion-hint"></span>
                 </div>
                 <div class="btn-group">
+                  <label class="toggle small" title="Detecta balões para leitura guiada no KOReader"><input type="checkbox" id="vol-generate-bubbles" /><span>Gerar mapa de balões IA</span></label>
                   <button type="button" class="btn btn-primary btn-sm" id="btn-vol-export-complete" title="Gera arquivos apenas dos volumes já completos">Gerar Volumes Fechados</button>
                   <button type="button" class="btn btn-ghost btn-sm" id="btn-vol-export-all" title="Gera arquivos de todos os volumes">Gerar Todos</button>
                 </div>
@@ -455,6 +456,11 @@
                   <option value="ltr">Ocidental (Esquerda &rarr; Direita)</option>
                 </select>
               </div>
+            </div>
+
+            <div class="bubbles-option-bar mb-12">
+              <label class="toggle"><input type="checkbox" id="conv-generate-bubbles" /><span>Gerar mapa de balões IA (KOReader)</span></label>
+              <span class="tag" id="conv-bubbles-pill">IA: verificando...</span>
             </div>
 
             <details class="advanced-drawer" id="conv-advanced-drawer">
@@ -807,6 +813,47 @@ class MeuConector(BaseConnector):
           <h4 class="mt-12 mb-8">Atividade Recente de Sincronização</h4>
           <div id="kosync-activity-list" class="list-stack"></div>
         </div>
+
+        <div class="card mt-16">
+          <div class="card-header">
+            <h3>4. Foco em Balões no KOReader (<code>komabubbles.koplugin</code>)</h3>
+            <a href="/api/koreader/komabubbles.zip" class="btn btn-primary btn-sm">Baixar Plugin (.zip)</a>
+          </div>
+          <p class="small muted mb-12">Instale o plugin no KOReader para dar zoom suave balão a balão usando mapas embutidos no CBZ ou sidecars <code>.bubbles.json</code>.</p>
+
+          <div class="form-row mb-12">
+            <div class="form-group grow-2" style="margin-bottom:0;">
+              <label for="koreader-plugin-install-path">Instalação direta via USB (pasta <code>koreader/plugins</code>)</label>
+              <input type="text" id="koreader-plugin-install-path" class="input" placeholder="Ex: F:\koreader\plugins" />
+            </div>
+            <div class="form-group align-end" style="flex:0 0 auto;margin-bottom:0;">
+              <button type="button" class="btn btn-secondary" id="btn-install-koreader-plugin">Instalar no KOReader</button>
+            </div>
+          </div>
+          <div id="koreader-plugin-status" class="inline-status mb-12"></div>
+
+          <div class="subpanel">
+            <h4 class="mb-8">Escanear Pasta de CBZs Existentes</h4>
+            <div class="form-row">
+              <div class="form-group grow-2">
+                <label for="bubbles-cbz-dir">Pasta com arquivos .cbz</label>
+                <input type="text" id="bubbles-cbz-dir" class="input" placeholder="Ex: F:\books\mangas" />
+              </div>
+              <div class="form-group">
+                <label for="bubbles-cbz-scan-mode">Modo de varredura</label>
+                <select id="bubbles-cbz-scan-mode" class="input">
+                  <option value="missing_only">Apenas sem mapa</option>
+                  <option value="rescan_unedited">Reescanear não editados</option>
+                </select>
+              </div>
+              <div class="form-group align-end" style="flex:0 0 auto;">
+                <button type="button" class="btn btn-secondary" id="btn-list-bubbles-dir">Listar</button>
+                <button type="button" class="btn btn-primary" id="btn-scan-bubbles-dir">Escanear Pasta</button>
+              </div>
+            </div>
+            <div id="bubbles-cbz-list" class="list-stack"></div>
+          </div>
+        </div>
       </section>
 
       <!-- ==================== VIEW 6: SETTINGS (NEW IN v1.1) ==================== -->
@@ -955,32 +1002,64 @@ class MeuConector(BaseConnector):
 
         <!-- SETTINGS 3: CONVERTER DEFAULTS -->
         <div class="subpane" id="pane-cfg-converter">
-          <div class="card" style="max-width:760px;">
-            <h3>Padrões do Estúdio E-Ink</h3>
-            <div class="form-row">
-              <div class="form-group">
-                <label for="set-conv-preset">Preset de Dispositivo Padrão</label>
-                <select id="set-conv-preset" class="input"></select>
+          <div class="settings-grid">
+            <div class="card">
+              <h3>Padrões do Estúdio E-Ink</h3>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="set-conv-preset">Preset de Dispositivo Padrão</label>
+                  <select id="set-conv-preset" class="input"></select>
+                </div>
+                <div class="form-group">
+                  <label for="set-conv-format">Formato de Saída Padrão</label>
+                  <select id="set-conv-format" class="input">
+                    <option value="cbz">CBZ (KOReader)</option>
+                    <option value="kepub">KEPUB (Kobo)</option>
+                    <option value="epub">EPUB 3 (Kindle)</option>
+                    <option value="pdf">PDF</option>
+                    <option value="images_zip">ZIP de Imagens</option>
+                  </select>
+                </div>
               </div>
-              <div class="form-group">
-                <label for="set-conv-format">Formato de Saída Padrão</label>
-                <select id="set-conv-format" class="input">
-                  <option value="cbz">CBZ (KOReader)</option>
-                  <option value="kepub">KEPUB (Kobo)</option>
-                  <option value="epub">EPUB 3 (Kindle)</option>
-                  <option value="pdf">PDF</option>
-                  <option value="images_zip">ZIP de Imagens</option>
-                </select>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="set-conv-quality">Qualidade Padrão (10–100)</label>
+                  <input type="number" id="set-conv-quality" class="input" min="10" max="100" value="88" />
+                </div>
+                <div class="form-group">
+                  <label for="set-conv-maxmb">Auto-Split Padrão em MB (vazio = desativado)</label>
+                  <input type="number" id="set-conv-maxmb" class="input" step="10" placeholder="Ex: 180 para Send to Kindle" />
+                </div>
               </div>
             </div>
-            <div class="form-row">
-              <div class="form-group">
-                <label for="set-conv-quality">Qualidade Padrão (10–100)</label>
-                <input type="number" id="set-conv-quality" class="input" min="10" max="100" value="88" />
+
+            <div class="card">
+              <div class="card-header">
+                <h3>IA de Balões (KomaBubbles)</h3>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-download-bubble-models">Baixar Modelos</button>
               </div>
-              <div class="form-group">
-                <label for="set-conv-maxmb">Auto-Split Padrão em MB (vazio = desativado)</label>
-                <input type="number" id="set-conv-maxmb" class="input" step="10" placeholder="Ex: 180 para Send to Kindle" />
+              <div id="bubbles-ai-status-card" class="bubbles-status-card mb-12">Verificando GPU e pacotes de IA...</div>
+              <div id="bubbles-cuda-warning" class="bubbles-cuda-warning hidden mb-12"></div>
+              <div class="setting-row">
+                <div class="setting-row-info">
+                  <strong>Gerar mapa de balões ao exportar CBZ</strong>
+                  <span>Define o padrão para Estúdio E-Ink, Volumes e Watch Folder.</span>
+                </div>
+                <input type="checkbox" id="pref-generate-bubbles" style="width:18px;height:18px;accent-color:var(--accent);" />
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-info">
+                  <strong>Confiança mínima da detecção</strong>
+                  <span>Valores menores detectam mais balões; padrão recomendado: 0.35.</span>
+                </div>
+                <input type="number" id="pref-bubble-confidence" class="input input-compact" style="width:84px;" min="0.05" max="0.95" step="0.05" value="0.35" />
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-info">
+                  <strong>Incluir texto livre / falas sem balão</strong>
+                  <span>Inclui caixas <code>text_free</code> além de balões de diálogo.</span>
+                </div>
+                <input type="checkbox" id="pref-bubble-free-text" style="width:18px;height:18px;accent-color:var(--accent);" />
               </div>
             </div>
           </div>
@@ -1008,6 +1087,7 @@ class MeuConector(BaseConnector):
               <div class="toggles-grid">
                 <label class="toggle"><input type="checkbox" id="watch-enabled-toggle" /><span>Monitorar em segundo plano</span></label>
                 <label class="toggle"><input type="checkbox" id="watch-autoconv-toggle" /><span>Otimizar automaticamente ao importar</span></label>
+                <label class="toggle"><input type="checkbox" id="watch-generate-bubbles" /><span>Gerar mapa de balões IA ao converter CBZ</span></label>
               </div>
               <div class="form-row">
                 <div class="form-group"><label for="watch-preset-select">Dispositivo</label><select id="watch-preset-select" class="input"></select></div>
@@ -1347,6 +1427,70 @@ class MeuConector(BaseConnector):
     </div>
   </div>
 
+  <!-- MODAL: VISUAL BUBBLE REVIEW & ADJUSTMENT EDITOR -->
+  <div class="modal-backdrop hidden" id="modal-bubble-editor">
+    <div class="modal modal-bubble-editor">
+      <div class="modal-header bubble-editor-toolbar">
+        <div class="bubble-toolbar-title">
+          <div class="btn-group">
+            <h3 id="bubble-editor-title" class="truncate">Editor de Balões</h3>
+            <span class="tag tag-accent hidden" id="bubble-dirty-badge">Não salvo</span>
+          </div>
+          <div class="small muted truncate" id="bubble-editor-subtitle"></div>
+        </div>
+        <div class="btn-group bubble-toolbar-controls">
+          <button type="button" class="btn btn-ghost btn-xs" id="btn-bubble-prev-page" title="Página anterior (&larr;)">&larr;</button>
+          <span class="small muted tabular bubble-page-nav">
+            <input type="number" id="bubble-page-input" class="input input-compact" min="1" value="1" />
+            <span>/ <span id="bubble-page-total">1</span></span>
+          </span>
+          <button type="button" class="btn btn-ghost btn-xs" id="btn-bubble-next-page" title="Próxima página (&rarr;)">&rarr;</button>
+          <select id="bubble-editor-direction" class="input input-compact" title="Ordem de leitura">
+            <option value="rtl">RTL (Mangá)</option>
+            <option value="ltr">LTR (Ocidental)</option>
+          </select>
+          <label class="toggle small bubble-suspect-toggle" title="Exibir apenas páginas com confiança baixa (&lt; 55%) ou sem balões">
+            <input type="checkbox" id="bubble-filter-suspect" />
+            <span>Só páginas suspeitas</span>
+          </label>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-bubble-redetect">Re-rodar IA pág.</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-bubble-reorder">Reordenar RTL/LTR</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-bubble-add">+ Novo Balão</button>
+          <button type="button" class="btn btn-primary btn-xs" id="btn-bubble-save">Salvar (Ctrl+S)</button>
+          <button type="button" class="icon-btn" id="btn-bubble-close" title="Fechar editor">&times;</button>
+        </div>
+      </div>
+      <div class="bubble-editor-layout">
+        <div class="bubble-canvas-panel">
+          <div class="bubble-canvas-wrap" id="bubble-canvas-wrap">
+            <canvas id="bubble-editor-canvas"></canvas>
+          </div>
+          <div class="bubble-canvas-hint small muted">
+            Arraste um balão para mover • Cantos para redimensionar • <code>Shift+arrastar</code> ou <strong>+ Novo Balão</strong> para desenhar • <code>Delete</code> remove • <code>Ctrl+S</code> salva
+          </div>
+        </div>
+        <aside class="bubble-side-panel">
+          <div class="bubble-preview-card">
+            <div class="row-between mb-8">
+              <h4>Preview Pop-up (E-Reader)</h4>
+              <span class="tag tabular" id="bubble-preview-badge">—</span>
+            </div>
+            <div class="bubble-preview-frame">
+              <canvas id="bubble-preview-canvas"></canvas>
+            </div>
+          </div>
+          <div class="bubble-list-card">
+            <div class="row-between mb-8">
+              <h4>Ordem de Leitura (<span id="bubble-list-count">0</span>)</h4>
+              <span class="small muted">Arraste ou use &uarr;/&darr;</span>
+            </div>
+            <div id="bubble-editor-list" class="list-stack bubble-list-scroll"></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: AUTO-GENERATED PLUGIN SETTINGS -->
   <div class="modal-backdrop hidden" id="modal-plugin-settings">
     <div class="modal">
@@ -1362,6 +1506,7 @@ class MeuConector(BaseConnector):
   </div>
 
   <div id="toast-root" class="toast-root"></div>
+  <script src="/static/bubbles-editor.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

@@ -1697,3 +1697,47 @@ def test_cli_backward_compatible_and_bubbles_subcommands():
         assert mod not in sys.modules, f"{mod} should not be imported by CLI parsing"
 
 
+def test_web_ui_bubbles_assets_and_dom_ids(tmp_path: Path):
+    import re
+
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+
+    settings = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(settings)
+    with TestClient(app) as client:
+        html = client.get("/").text
+        assert "/static/bubbles-editor.js" in html
+        assert html.index("/static/bubbles-editor.js") < html.index("/static/app.js")
+        js_resp = client.get("/static/bubbles-editor.js")
+        assert js_resp.status_code == 200
+        js_text = js_resp.text
+        # Must be IIFE-wrapped so it never collides with app.js top-level `const $`
+        assert not re.search(r"^\s*const\s+\$\s*=", js_text, re.MULTILINE)
+        html_ids = set(re.findall(r'id="([^"]+)"', html))
+        editor_ids = set(re.findall(r'getElementById\("([^"]+)"\)|querySelector\("#([^"]+)"\)', js_text))
+        flat_editor_ids = {a or b for a, b in editor_ids if (a or b)}
+        assert not (flat_editor_ids - html_ids), f"Missing DOM IDs for bubbles-editor.js: {flat_editor_ids - html_ids}"
+        for dom_id in (
+            "conv-generate-bubbles",
+            "conv-bubbles-pill",
+            "vol-generate-bubbles",
+            "watch-generate-bubbles",
+            "pref-generate-bubbles",
+            "pref-bubble-confidence",
+            "pref-bubble-free-text",
+            "bubbles-ai-status-card",
+            "bubbles-cuda-warning",
+            "btn-install-koreader-plugin",
+            "bubbles-cbz-list",
+            "modal-bubble-editor",
+            "bubble-editor-canvas",
+            "bubble-editor-list",
+            "bubble-preview-canvas",
+            "btn-bubble-save",
+        ):
+            assert dom_id in html_ids
+
+
+

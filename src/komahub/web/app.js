@@ -14,6 +14,9 @@ const DEFAULT_PREFS = {
   converter_default_max_mb: null,
   default_language: "pt-BR",
   server_display_name: "KomaHub",
+  generate_bubbles_on_export: false,
+  bubble_default_confidence: 0.35,
+  bubble_include_free_text: false,
 };
 
 const state = {
@@ -242,15 +245,16 @@ function switchView(name) {
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   if (name === "library") { loadDashboard(); loadLibrariesAndCategories(); }
   if (name === "lists") loadListsView();
-  if (name === "converter") refreshConverterView();
+  if (name === "converter") { refreshConverterView(); window.KomaBubblesUI?.refreshStatus(); }
   if (name === "explore") { loadPlugins(); loadOpdsFeeds(); loadWatches(); loadPluginRepos(); }
-  if (name === "koreader") { loadServerInfo(); loadKosyncActivity(); }
+  if (name === "koreader") { loadServerInfo(); loadKosyncActivity(); window.KomaBubblesUI?.refreshStatus(); }
   if (name === "settings") {
     populateSettingsForm();
     loadSystemInfo();
     renderSettingsProfiles();
     loadGlobalSchedule();
     loadExportTargets().then(() => loadWatchAutomation());
+    window.KomaBubblesUI?.refreshStatus();
   }
 }
 
@@ -778,6 +782,7 @@ async function openSeriesDetail(seriesId) {
                 <button class="btn btn-ghost btn-xs" data-edit-ch-meta="${ch.id}" title="Editar número, título ou volume">Info</button>
                 <button class="btn btn-ghost btn-xs" data-cover-ch="${ch.id}" title="Usar página 1 como capa da série">Capa</button>
                 <button class="btn btn-secondary btn-xs" data-edit-ch="${ch.id}" data-edit-name="Cap. ${esc(ch.number)}">Páginas</button>
+                <button class="btn btn-secondary btn-xs" data-edit-bubbles-ch="${ch.id}" data-bubbles-title="${esc(detail.title)} — Cap. ${esc(ch.number)}">Balões</button>
                 <a class="btn btn-ghost btn-xs" href="/opds/download/chapter/${ch.id}">CBZ</a>
                 <button class="btn btn-danger btn-xs" data-del-ch="${ch.id}">&times;</button>
               </div>
@@ -868,6 +873,9 @@ function renderSeriesVolumes(volData) {
           body: JSON.stringify({
             output_format: state.prefs.converter_default_format || "cbz",
             preset_id: state.prefs.converter_default_preset || "koreader",
+            generate_bubbles: $("#vol-generate-bubbles").disabled ? false : $("#vol-generate-bubbles").checked,
+            bubble_confidence: state.prefs.bubble_default_confidence ?? 0.35,
+            include_free_text: !!state.prefs.bubble_include_free_text,
           }),
         });
         toast(`Gerando Vol. ${vol} em segundo plano!`);
@@ -920,6 +928,9 @@ async function exportVolumesBulk(onlyComplete) {
         output_format: state.prefs.converter_default_format || "cbz",
         preset_id: state.prefs.converter_default_preset || "koreader",
         only_complete: onlyComplete,
+        generate_bubbles: $("#vol-generate-bubbles").disabled ? false : $("#vol-generate-bubbles").checked,
+        bubble_confidence: state.prefs.bubble_default_confidence ?? 0.35,
+        include_free_text: !!state.prefs.bubble_include_free_text,
       }),
     });
     toast(`${res.enqueued_count} volume(s) enfileirado(s) para geração!`);
@@ -1012,6 +1023,10 @@ function renderExportRow(e) {
   const usbBtn = state.targets.length
     ? `<button class="btn btn-secondary btn-xs" data-copy-usb="${e.id}" title="Copiar para destino USB/Pasta salvo">Enviar USB</button>`
     : "";
+  const bubblesBtn =
+    String(e.format || "").toLowerCase() === "cbz"
+      ? `<button class="btn btn-secondary btn-xs" data-edit-bubbles-exp="${e.id}" data-bubbles-title="${esc(e.title)}">Balões</button>`
+      : "";
   return `
     <div class="list-item">
       <div class="list-item-main">
@@ -1019,6 +1034,7 @@ function renderExportRow(e) {
         <div class="list-item-sub">Preset: ${esc(e.preset_id)} • ${e.page_count} págs • ${formatBytes(e.file_size)}${e.original_size ? ` (de ${formatBytes(e.original_size)})` : ""}</div>
       </div>
       <div class="btn-group">
+        ${bubblesBtn}
         ${usbBtn}
         <a class="btn btn-primary btn-xs" href="/api/exports/${e.id}/download">Baixar</a>
         <button class="btn btn-danger btn-xs" data-del-exp="${e.id}">&times;</button>
@@ -1074,6 +1090,12 @@ function bindChapterAndExportButtons() {
   });
   $$("[data-edit-ch]").forEach((b) => {
     b.onclick = () => openPageEditor(Number(b.dataset.editCh), b.dataset.editName);
+  });
+  $$("[data-edit-bubbles-ch]").forEach((b) => {
+    b.onclick = () => window.KomaBubblesUI?.openForChapter(Number(b.dataset.editBubblesCh), b.dataset.bubblesTitle || "Capítulo");
+  });
+  $$("[data-edit-bubbles-exp]").forEach((b) => {
+    b.onclick = () => window.KomaBubblesUI?.openForExport(Number(b.dataset.editBubblesExp), b.dataset.bubblesTitle || "Exportação CBZ");
   });
   $$("[data-del-ch]").forEach((b) => {
     b.onclick = async () => {
@@ -1732,6 +1754,7 @@ async function loadWatchAutomation() {
   $("#watch-interval-input").value = cfg.interval_seconds || 20;
   $("#watch-enabled-toggle").checked = !!cfg.enabled;
   $("#watch-autoconv-toggle").checked = !!cfg.auto_convert;
+  $("#watch-generate-bubbles").checked = cfg.generate_bubbles ?? !!state.prefs.generate_bubbles_on_export;
 
   const pSel = $("#watch-preset-select");
   pSel.innerHTML = state.presets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
@@ -1767,6 +1790,7 @@ $("#btn-save-watch-auto").addEventListener("click", async () => {
         preset_id: $("#watch-preset-select").value || "koreader",
         output_format: $("#watch-format-select").value || "cbz",
         auto_copy_target_id: copyTargetVal ? Number(copyTargetVal) : null,
+        generate_bubbles: $("#watch-generate-bubbles").disabled ? false : $("#watch-generate-bubbles").checked,
       }),
     });
     toast("Regras de automação do Watch Folder salvas!");
@@ -2286,6 +2310,9 @@ function readConverterEngineOptions() {
     max_height: $("#conv-height").value ? Number($("#conv-height").value) : null,
     max_size_mb: maxMbRaw ? Number(maxMbRaw) : null,
     include_comic_info: $("#conv-comicinfo").checked,
+    generate_bubbles: $("#conv-generate-bubbles").disabled ? false : $("#conv-generate-bubbles").checked,
+    bubble_confidence: state.prefs.bubble_default_confidence ?? 0.35,
+    include_free_text: !!state.prefs.bubble_include_free_text,
   };
 }
 
@@ -3423,6 +3450,11 @@ function applyPreferences(prefs) {
   const statsGrid = $("#dashboard-stats-grid");
   if (statsGrid) statsGrid.classList.toggle("hidden", !p.show_dashboard_stats);
 
+  const convBub = $("#conv-generate-bubbles");
+  if (convBub && !convBub.disabled) convBub.checked = !!p.generate_bubbles_on_export;
+  const volBub = $("#vol-generate-bubbles");
+  if (volBub && !volBub.disabled) volBub.checked = !!p.generate_bubbles_on_export;
+
   $$("[data-pick-theme]").forEach((b) => b.classList.toggle("active", b.dataset.pickTheme === p.theme));
   $$("[data-pick-accent]").forEach((b) => b.classList.toggle("active", b.dataset.pickAccent === p.accent));
 }
@@ -3445,6 +3477,9 @@ function populateSettingsForm() {
   $("#set-conv-format").value = p.converter_default_format || "cbz";
   $("#set-conv-quality").value = p.converter_default_quality || 88;
   $("#set-conv-maxmb").value = p.converter_default_max_mb ?? "";
+  $("#pref-generate-bubbles").checked = !!p.generate_bubbles_on_export;
+  $("#pref-bubble-confidence").value = p.bubble_default_confidence ?? 0.35;
+  $("#pref-bubble-free-text").checked = !!p.bubble_include_free_text;
 }
 
 async function loadPreferences() {
@@ -3500,6 +3535,9 @@ $("#btn-save-settings").addEventListener("click", async () => {
     converter_default_quality: Number($("#set-conv-quality").value) || 88,
     converter_default_max_mb: maxRaw ? Number(maxRaw) : null,
     clear_converter_max_mb: !maxRaw,
+    generate_bubbles_on_export: $("#pref-generate-bubbles").checked,
+    bubble_default_confidence: Math.min(0.95, Math.max(0.05, Number($("#pref-bubble-confidence").value) || 0.35)),
+    bubble_include_free_text: $("#pref-bubble-free-text").checked,
   };
   try {
     const saved = await patchPreferences(payload);
@@ -3614,6 +3652,7 @@ document.addEventListener("keydown", (e) => {
 async function boot() {
   applyPreferences(state.prefs);
   await Promise.all([loadPreferences(), loadProfiles()]);
+  window.KomaBubblesUI?.init();
   await Promise.all([
     loadLibrariesAndCategories(),
     loadDashboard(),
