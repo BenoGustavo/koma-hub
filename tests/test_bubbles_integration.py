@@ -1179,3 +1179,463 @@ def test_job_manager_bubble_model_download_and_chapter_scan_jobs(
     assert final_scan is not None and final_scan.status == "completed"
     assert (Path(chap["folder_path"]) / "bubbles.json").is_file()
 
+
+def _create_stub_koreader_plugin(project_root: Path) -> Path:
+    plugin_dir = project_root / "koreader-plugin" / "komabubbles.koplugin"
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "_meta.lua").write_text('return { name = "komabubbles" }\n', encoding="utf-8")
+    (plugin_dir / "main.lua").write_text("return {}\n", encoding="utf-8")
+    return plugin_dir
+
+
+def test_path_guard_rejects_unc_and_restricts_lan_clients(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+
+    _create_stub_koreader_plugin(tmp_path)
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+
+    outside_cbz = tmp_path / "outside.cbz"
+    _make_cbz(outside_cbz, 2)
+
+    usb_root = tmp_path / "kindle_usb"
+    usb_books = usb_root / "books"
+    usb_books.mkdir(parents=True)
+    allowed_cbz = usb_books / "allowed.cbz"
+    _make_cbz(allowed_cbz, 2)
+
+    orig_exists = Path.exists
+    orig_resolve = Path.resolve
+
+    def guarded_exists(self: Path) -> bool:
+        s = str(self)
+        if s.startswith(("\\\\", "//")):
+            raise AssertionError(f"Path.exists must not be called on UNC path: {s}")
+        return orig_exists(self)
+
+    def guarded_resolve(self: Path, strict: bool = False) -> Path:
+        s = str(self)
+        if s.startswith(("\\\\", "//")):
+            raise AssertionError(f"Path.resolve must not be called on UNC path: {s}")
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "exists", guarded_exists)
+    monkeypatch.setattr(Path, "resolve", guarded_resolve)
+
+    with TestClient(app) as local_client:
+        app.state.db.create_export_target("Kindle USB", str(usb_root))
+
+        # UNC paths blocked unconditionally before Path.exists/resolve
+        for unc in (r"\\evil-server\share\x.cbz", "//evil-server/share/x.cbz"):
+            r_get = local_client.get("/api/bubbles/cbz", params={"path": unc})
+            assert r_get.status_code in (400, 403)
+            r_img = local_client.get("/api/bubbles/cbz/page-image", params={"path": unc, "page": 1})
+            assert r_img.status_code in (400, 403)
+            r_det = local_client.post("/api/bubbles/detect-page", json={"path": unc, "page": 1})
+            assert r_det.status_code in (400, 403)
+            r_list = local_client.get("/api/bubbles/cbz/list", params={"dir": unc})
+            assert r_list.status_code in (400, 403)
+            r_inst = local_client.post("/api/koreader/install-plugin", json={"target_dir": unc})
+            assert r_inst.status_code in (400, 403)
+
+        # Arbitrary non-plugin destination rejected even on loopback
+        r_bad_plugin = local_client.post(
+            "/api/koreader/install-plugin",
+            json={"target_dir": r"C:\Windows\Temp"},
+        )
+        assert r_bad_plugin.status_code in (400, 403)
+
+    with TestClient(app, client=("192.168.1.50", 50000)) as lan_client:
+        # Outside exports_dir/watch_dir/export_targets -> 403
+        assert lan_client.get("/api/bubbles/cbz", params={"path": str(outside_cbz)}).status_code == 403
+        assert (
+            lan_client.post(
+                "/api/bubbles/detect-page",
+                json={"path": str(outside_cbz), "page": 1},
+            ).status_code
+            == 403
+        )
+        assert (
+            lan_client.post(
+                "/api/bubbles/scan/cbz",
+                json={"path": str(outside_cbz)},
+            ).status_code
+            == 403
+        )
+
+        # Inside registered export_target -> 200
+        r_ok = lan_client.get("/api/bubbles/cbz", params={"path": str(allowed_cbz)})
+        assert r_ok.status_code == 200
+
+        # Non-loopback targeting parent of a registered USB target -> 403
+        parent_of_usb = tmp_path / "koreader"
+        usb_nested = parent_of_usb / "plugins"
+        usb_nested.mkdir(parents=True)
+        app.state.db.create_export_target("Kindle Nested Plugins", str(usb_nested))
+        assert (
+            lan_client.post(
+                "/api/koreader/install-plugin",
+                json={"target_dir": str(parent_of_usb)},
+            ).status_code
+            == 403
+        )
+        assert (
+            lan_client.post(
+                "/api/koreader/install-plugin",
+                json={"target_dir": str(tmp_path)},
+            ).status_code
+            == 403
+        )
+
+        # Non-loopback targeting plugins inside registered USB target -> 200
+        r_lan_install = lan_client.post(
+            "/api/koreader/install-plugin",
+            json={"target_dir": str(usb_nested)},
+        )
+        assert r_lan_install.status_code == 200
+        assert (usb_nested / "komabubbles.koplugin" / "_meta.lua").is_file()
+
+
+def test_bubbles_api_chapter_external_cbz_managed_export_and_detect_page(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+    from komahub.models import ConvertRequest, OutputFormat
+    from komahub.services import bubbles as bubbles_mod
+    from komahub.services.converter import convert_and_export, koreader_partial_md5
+    from komahub.services.importer import import_local_path
+
+    _create_stub_koreader_plugin(tmp_path)
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+
+    fake_backend = _FakeBackend(
+        boxes=[
+            {"x": 0.10, "y": 0.12, "w": 0.22, "h": 0.18, "kind": "bubble", "conf": 0.88},
+            {"x": 0.65, "y": 0.10, "w": 0.24, "h": 0.20, "kind": "bubble", "conf": 0.94},
+        ],
+        panels=[(0.0, 0.0, 1.0, 1.0)],
+    )
+    monkeypatch.setattr(bubbles_mod, "get_default_backend", lambda settings: fake_backend)
+
+    # Also test routes_bubbles uses the mocked backend regardless of import style
+    import komahub.api.routes_bubbles as routes_bubbles_mod
+
+    monkeypatch.setattr(routes_bubbles_mod, "get_default_backend", lambda settings: fake_backend)
+
+    with TestClient(app) as client:
+        db = app.state.db
+
+        # Status & Reorder without PyTorch
+        r_status = client.get("/api/bubbles/status")
+        assert r_status.status_code == 200
+        assert set(r_status.json().keys()) >= {
+            "available",
+            "device",
+            "gpu_name",
+            "vram_gb",
+            "cuda_warning",
+            "models_ready",
+            "missing_packages",
+            "engine",
+        }
+
+        r_reorder = client.post(
+            "/api/bubbles/reorder",
+            json={
+                "bubbles": [
+                    {"x": 0.10, "y": 0.10, "w": 0.20, "h": 0.20, "kind": "bubble", "conf": 0.9},
+                    {"x": 0.70, "y": 0.10, "w": 0.20, "h": 0.20, "kind": "bubble", "conf": 0.9},
+                ],
+                "page_w": 800,
+                "page_h": 1200,
+                "direction": "rtl",
+            },
+        )
+        assert r_reorder.status_code == 200
+        reordered = r_reorder.json()["bubbles"]
+        assert len(reordered) == 2
+        assert reordered[0]["x"] > reordered[1]["x"]
+
+        # External CBZ workflow (sidecar, never mutating CBZ mtime)
+        ext_dir = tmp_path / "external_cbz"
+        ext_dir.mkdir()
+        ext_cbz = ext_dir / "Vol 01.cbz"
+        with zipfile.ZipFile(ext_cbz, "w", compression=zipfile.ZIP_STORED) as zf:
+            buf = io.BytesIO()
+            Image.new("RGB", (2000, 1000), (245, 245, 245)).save(buf, format="PNG")
+            zf.writestr("0001.png", buf.getvalue())
+            buf2 = io.BytesIO()
+            Image.new("RGB", (600, 900), (235, 235, 235)).save(buf2, format="WEBP")
+            zf.writestr("0002.webp", buf2.getvalue())
+
+        corrupt_cbz = ext_dir / "broken.cbz"
+        corrupt_cbz.write_bytes(b"not a zip")
+
+        orig_mtime_ns = ext_cbz.stat().st_mtime_ns
+
+        r_list = client.get("/api/bubbles/cbz/list", params={"dir": str(ext_dir)})
+        assert r_list.status_code == 200
+        items = r_list.json()["items"]
+        assert len(items) == 2
+        vol_item = next(i for i in items if i["name"] == "Vol 01.cbz")
+        assert vol_item["has_bubbles"] is False
+        assert vol_item["page_count"] == 2
+
+        # 1-based validation & corrupt CBZ -> 400 (never 500)
+        assert client.get("/api/bubbles/cbz/page-image", params={"path": str(ext_cbz), "page": 0}).status_code == 422
+        assert client.get("/api/bubbles/cbz/page-image", params={"path": str(ext_cbz), "page": 9}).status_code == 400
+        assert client.get("/api/bubbles/cbz/page-image", params={"path": str(corrupt_cbz), "page": 1}).status_code == 400
+
+        # Page image resizes max side to 1400px JPEG q=85 and uses LRU cache keyed by (path, mtime_ns, page)
+        decode_calls = {"n": 0}
+        orig_open_page = routes_bubbles_mod.open_cbz_page_image
+
+        def spy_open_page(zf, entry_name):
+            decode_calls["n"] += 1
+            return orig_open_page(zf, entry_name)
+
+        monkeypatch.setattr(routes_bubbles_mod, "open_cbz_page_image", spy_open_page)
+        r_img = client.get("/api/bubbles/cbz/page-image", params={"path": str(ext_cbz), "page": 1})
+        assert r_img.status_code == 200
+        assert r_img.headers["content-type"] == "image/jpeg"
+        with Image.open(io.BytesIO(r_img.content)) as rendered:
+            assert max(rendered.size) <= 1400
+            assert rendered.format == "JPEG"
+        assert decode_calls["n"] == 1
+        r_img_cached = client.get("/api/bubbles/cbz/page-image", params={"path": str(ext_cbz), "page": 1})
+        assert r_img_cached.status_code == 200
+        assert decode_calls["n"] == 1
+        assert len(routes_bubbles_mod._PAGE_IMAGE_CACHE) <= 24
+        monkeypatch.setattr(routes_bubbles_mod, "open_cbz_page_image", orig_open_page)
+
+        r_put_ext = client.put(
+            "/api/bubbles/cbz/page",
+            params={"path": str(ext_cbz), "page": 1},
+            json={
+                "bubbles": [{"x": 0.2, "y": 0.3, "w": 0.25, "h": 0.2, "kind": "manual", "conf": 1.0}],
+                "direction": "rtl",
+                "edited": True,
+            },
+        )
+        assert r_put_ext.status_code == 200
+        put_ext = r_put_ext.json()
+        assert put_ext["saved"] is True
+        assert put_ext["page"] == 1
+        assert put_ext["manually_edited"] is True
+        assert put_ext["target"] == "sidecar"
+        assert ext_cbz.stat().st_mtime_ns == orig_mtime_ns
+        sidecar = sidecar_path_for_cbz(ext_cbz)
+        assert sidecar.is_file()
+        loaded_sidecar = load_bubble_map(sidecar, expected_pages=2)
+        assert loaded_sidecar is not None
+        assert loaded_sidecar["pages"]["1"]["edited"] is True
+
+        r_list2 = client.get("/api/bubbles/cbz/list", params={"dir": str(ext_dir)})
+        vol_item2 = next(i for i in r_list2.json()["items"] if i["name"] == "Vol 01.cbz")
+        assert vol_item2["has_bubbles"] is True
+        assert vol_item2["bubble_count"] == 1
+        assert vol_item2["manually_edited"] is True
+
+        # Library chapter workflow + managed export (export_id without path)
+        src_dir = tmp_path / "ApiManga" / "Cap 01"
+        src_dir.mkdir(parents=True)
+        _make_chapter_folder(src_dir, 2)
+        imported = import_local_path(cfg, db, str(src_dir.parent), series_title="ApiManga")
+        sid = int(imported["series"]["id"])
+        cid = int(imported["chapters"][0]["id"])
+
+        r_ch_get = client.get(f"/api/bubbles/chapter/{cid}")
+        assert r_ch_get.status_code == 200
+        assert r_ch_get.json()["page_count"] == 2
+
+        r_ch_put = client.put(
+            f"/api/bubbles/chapter/{cid}/page/1",
+            json={
+                "bubbles": [{"x": 0.5, "y": 0.2, "w": 0.3, "h": 0.2, "kind": "manual", "conf": 1.0}],
+                "edited": True,
+            },
+        )
+        assert r_ch_put.status_code == 200
+        assert r_ch_put.json()["saved"] is True
+        assert r_ch_put.json()["manually_edited"] is True
+
+        # Create managed CBZ and PDF exports
+        cbz_exp = convert_and_export(
+            cfg,
+            db,
+            ConvertRequest(series_id=sid, chapter_ids=[cid], output_format=OutputFormat.CBZ),
+        )
+        pdf_exp = convert_and_export(
+            cfg,
+            db,
+            ConvertRequest(series_id=sid, chapter_ids=[cid], output_format=OutputFormat.PDF),
+        )
+        exp_id = int(cbz_exp["id"])
+        pdf_id = int(pdf_exp["id"])
+        old_size = int(cbz_exp["file_size"])
+        old_hash = str(cbz_exp["kosync_hash"])
+
+        # ExportOut never leaks server file_path
+        r_exports = client.get("/api/exports")
+        assert r_exports.status_code == 200
+        assert all("file_path" not in item for item in r_exports.json())
+
+        # Non-CBZ export rejected with 400; missing export -> 404
+        assert client.get("/api/bubbles/cbz", params={"export_id": pdf_id}).status_code == 400
+        assert client.get("/api/bubbles/cbz", params={"export_id": 999999}).status_code == 404
+
+        r_exp_get = client.get("/api/bubbles/cbz", params={"export_id": exp_id})
+        assert r_exp_get.status_code == 200
+        exp_payload = r_exp_get.json()
+        assert exp_payload["export_id"] == exp_id
+        assert exp_payload["page_count"] == 2
+        assert "file_path" not in exp_payload
+
+        r_exp_img = client.get("/api/bubbles/cbz/page-image", params={"export_id": exp_id, "page": 1})
+        assert r_exp_img.status_code == 200
+        assert r_exp_img.headers["content-type"] == "image/jpeg"
+
+        r_exp_put = client.put(
+            "/api/bubbles/cbz/page",
+            params={"export_id": exp_id, "page": 1},
+            json={
+                "bubbles": [
+                    {"x": 0.12, "y": 0.18, "w": 0.25, "h": 0.22, "kind": "manual", "conf": 1.0},
+                    {"x": 0.62, "y": 0.14, "w": 0.24, "h": 0.20, "kind": "manual", "conf": 1.0},
+                ],
+                "edited": True,
+            },
+        )
+        assert r_exp_put.status_code == 200
+        assert r_exp_put.json()["target"] == "embedded"
+
+        managed_path = Path(cbz_exp["file_path"])
+        with zipfile.ZipFile(managed_path, "r") as zf:
+            assert "KomaBubbles.json" in zf.namelist()
+            embedded = json.loads(zf.read("KomaBubbles.json").decode("utf-8"))
+        assert embedded["manually_edited"] is True
+        assert len(embedded["pages"]["1"]["bubbles"]) == 2
+
+        refreshed = db.get_export(exp_id)
+        assert refreshed is not None
+        assert refreshed["file_size"] == managed_path.stat().st_size
+        assert refreshed["kosync_hash"] == koreader_partial_md5(managed_path)
+        assert (refreshed["file_size"], refreshed["kosync_hash"]) != (old_size, old_hash)
+
+        # Single-page AI detection for chapter and export_id
+        r_det_ch = client.post(
+            "/api/bubbles/detect-page",
+            json={"chapter_id": cid, "page": 1, "direction": "rtl"},
+        )
+        assert r_det_ch.status_code == 200
+        det_ch = r_det_ch.json()
+        assert det_ch["page"] == 1
+        assert det_ch["edited"] is False
+        assert len(det_ch["bubbles"]) == 2
+        assert det_ch["bubbles"][0]["x"] > det_ch["bubbles"][1]["x"]
+
+        r_det_exp = client.post(
+            "/api/bubbles/detect-page",
+            json={"export_id": exp_id, "page": 1, "direction": "rtl"},
+        )
+        assert r_det_exp.status_code == 200
+        assert len(r_det_exp.json()["bubbles"]) == 2
+
+        # Plugin zip packaging & USB install (using stub .lua files)
+        r_zip = client.get("/api/koreader/komabubbles.zip")
+        assert r_zip.status_code == 200
+        assert r_zip.headers["content-type"] == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(r_zip.content), "r") as zf:
+            names = set(zf.namelist())
+        assert "komabubbles.koplugin/_meta.lua" in names
+        assert "komabubbles.koplugin/main.lua" in names
+
+        install_root = tmp_path / "usb_koreader" / "plugins"
+        r_inst = client.post("/api/koreader/install-plugin", json={"target_dir": str(install_root)})
+        assert r_inst.status_code == 200
+        inst_body = r_inst.json()
+        assert inst_body["installed"] is True
+        assert Path(inst_body["destination"]) == install_root / "komabubbles.koplugin"
+        assert (install_root / "komabubbles.koplugin" / "_meta.lua").is_file()
+        assert (install_root / "komabubbles.koplugin" / "main.lua").is_file()
+
+        # Async scan & model-download endpoints return 202 JobOut
+        from komahub.services import jobs as jobs_mod
+
+        monkeypatch.setattr(
+            jobs_mod,
+            "download_bubble_models",
+            lambda settings, progress_cb=None: {"models_ready": True},
+        )
+        monkeypatch.setattr(jobs_mod, "get_default_backend", lambda settings: fake_backend)
+        r_dl = client.post("/api/bubbles/models/download")
+        assert r_dl.status_code == 202
+        assert r_dl.json()["kind"] == "bubble_model_download"
+
+        r_scan_ch = client.post(f"/api/bubbles/scan/chapter/{cid}", json={"scan_mode": "force"})
+        assert r_scan_ch.status_code == 202
+        assert r_scan_ch.json()["kind"] == "bubble_scan"
+
+        r_scan_cbz = client.post("/api/bubbles/scan/cbz", json={"path": str(ext_cbz), "scan_mode": "missing_only"})
+        assert r_scan_cbz.status_code == 202
+        assert r_scan_cbz.json()["kind"] == "bubble_scan"
+
+        app.state.jobs._executor.shutdown(wait=True)
+        for jid in (r_dl.json()["id"], r_scan_ch.json()["id"], r_scan_cbz.json()["id"]):
+            final = app.state.jobs.get_job(jid)
+            assert final is not None and final.status == "completed"
+
+
+def test_cli_backward_compatible_and_bubbles_subcommands():
+    from komahub.cli import build_parser
+
+    parser = build_parser()
+    srv_args = parser.parse_args(["--port", "9001", "--reload"])
+    assert srv_args.command is None
+    assert srv_args.port == 9001
+    assert srv_args.reload is True
+
+    st_args = parser.parse_args(["bubbles", "status"])
+    assert st_args.command == "bubbles"
+    assert st_args.bubbles_command == "status"
+
+    dl_args = parser.parse_args(["bubbles", "download-models"])
+    assert dl_args.command == "bubbles"
+    assert dl_args.bubbles_command == "download-models"
+
+    scan_args = parser.parse_args(["bubbles", "scan", r"F:\books\mangas", "--mode", "missing_only"])
+    assert scan_args.command == "bubbles"
+    assert scan_args.bubbles_command == "scan"
+    assert scan_args.path == r"F:\books\mangas"
+    assert scan_args.mode == "missing_only"
+    assert scan_args.direction == "rtl"
+    assert scan_args.conf == pytest.approx(0.35)
+    assert scan_args.include_free_text is False
+
+    inst_args = parser.parse_args(["bubbles", "install-plugin", r"F:\koreader\plugins"])
+    assert inst_args.command == "bubbles"
+    assert inst_args.bubbles_command == "install-plugin"
+    assert inst_args.target_dir == r"F:\koreader\plugins"
+
+    for mod in (
+        "torch",
+        "torchvision",
+        "transformers",
+        "ultralytics",
+        "huggingface_hub",
+        "safetensors",
+    ):
+        assert mod not in sys.modules, f"{mod} should not be imported by CLI parsing"
+
+

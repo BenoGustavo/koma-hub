@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from komahub import __version__
+from komahub.api.routes_bubbles import router as bubbles_router
 from komahub.api.routes_collections import router as collections_router
 from komahub.api.routes_convert import router as convert_router
 from komahub.api.routes_kosync import router as kosync_router
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.global_scheduler = global_scheduler
 
     app.include_router(library_router)
+    app.include_router(bubbles_router)
     app.include_router(collections_router)
     app.include_router(convert_router)
     app.include_router(opds_router)
