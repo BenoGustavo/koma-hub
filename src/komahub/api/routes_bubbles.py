@@ -71,8 +71,9 @@ def _is_loopback(request: Request) -> bool:
 
 
 def _is_unc(raw_path: str) -> bool:
-    stripped = raw_path.strip()
-    return raw_path.startswith(("\\\\", "//")) or stripped.startswith(("\\\\", "//"))
+    normalized = raw_path.replace("\\", "/")
+    stripped = raw_path.strip().replace("\\", "/")
+    return normalized.startswith("//") or stripped.startswith("//")
 
 
 def _reject_unc(raw_path: str | None) -> str:
@@ -259,11 +260,16 @@ def _apply_page_update(
     return page_data
 
 
-def _list_cbz_entries_or_400(cbz_path: Path) -> list[str]:
+def _list_cbz_entries_or_400(cbz_path: Path, *, is_managed_export: bool = False) -> list[str]:
     try:
         return list_cbz_image_entries(cbz_path)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        detail = (
+            "Arquivo CBZ da exportação inválido ou corrompido."
+            if is_managed_export
+            else str(exc)
+        )
+        raise HTTPException(status_code=400, detail=detail) from exc
 
 
 def _resolve_page_or_400(page_num: int, total_pages: int) -> None:
@@ -281,7 +287,12 @@ def _export_default_direction(db: Database, exp: dict[str, Any] | None) -> str:
     return str((series or {}).get("reading_direction") or "rtl")
 
 
-def _get_cached_page_jpeg(cbz_path: Path, page: int) -> bytes:
+def _get_cached_page_jpeg(
+    cbz_path: Path,
+    page: int,
+    *,
+    is_managed_export: bool = False,
+) -> bytes:
     try:
         mtime_ns = cbz_path.stat().st_mtime_ns
     except OSError as exc:
@@ -294,13 +305,18 @@ def _get_cached_page_jpeg(cbz_path: Path, page: int) -> bytes:
             _PAGE_IMAGE_CACHE.move_to_end(cache_key)
             return cached
 
-    entries = _list_cbz_entries_or_400(cbz_path)
+    entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=is_managed_export)
     _resolve_page_or_400(page, len(entries))
     try:
         with zipfile.ZipFile(cbz_path, "r") as zf:
             img = open_cbz_page_image(zf, entries[page - 1])
     except (ValueError, zipfile.BadZipFile, OSError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        detail = (
+            "Não foi possível ler a página do CBZ da exportação."
+            if is_managed_export
+            else str(exc)
+        )
+        raise HTTPException(status_code=400, detail=detail) from exc
 
     img.thumbnail((_PAGE_IMAGE_MAX_DIM, _PAGE_IMAGE_MAX_DIM), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
@@ -408,19 +424,26 @@ def detect_single_page_route(request: Request, payload: BubbleDetectPageRequest)
             img = raw_img.convert("RGB")
     else:
         if payload.export_id is not None:
-            cbz_path, _ = resolve_cbz_target(None, payload.export_id, request, settings, db)
+            cbz_path, exp = resolve_cbz_target(None, payload.export_id, request, settings, db)
+            is_managed_export = exp is not None
         elif validated_path is not None:
             cbz_path = validated_path
+            is_managed_export = False
         else:
             raise HTTPException(status_code=400, detail="Informe 'chapter_id', 'export_id' ou 'path'.")
 
-        entries = _list_cbz_entries_or_400(cbz_path)
+        entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=is_managed_export)
         _resolve_page_or_400(payload.page, len(entries))
         try:
             with zipfile.ZipFile(cbz_path, "r") as zf:
                 img = open_cbz_page_image(zf, entries[payload.page - 1])
         except (ValueError, zipfile.BadZipFile, OSError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            detail = (
+                "Não foi possível ler a página do CBZ da exportação."
+                if is_managed_export
+                else str(exc)
+            )
+            raise HTTPException(status_code=400, detail=detail) from exc
 
     backend = get_default_backend(settings)
     detected = detect_page_bubbles(
@@ -550,7 +573,7 @@ def get_cbz_bubbles_route(
 ):
     settings, db = _ctx(request)
     cbz_path, exp = resolve_cbz_target(path, export_id, request, settings, db)
-    entries = _list_cbz_entries_or_400(cbz_path)
+    entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=exp is not None)
     page_count = len(entries)
     source, bmap = _load_cbz_bubble_map(
         cbz_path,
@@ -575,8 +598,8 @@ def get_cbz_page_image_route(
     page: int = Query(..., ge=1),
 ):
     settings, db = _ctx(request)
-    cbz_path, _ = resolve_cbz_target(path, export_id, request, settings, db)
-    jpeg_bytes = _get_cached_page_jpeg(cbz_path, page)
+    cbz_path, exp = resolve_cbz_target(path, export_id, request, settings, db)
+    jpeg_bytes = _get_cached_page_jpeg(cbz_path, page, is_managed_export=exp is not None)
     return Response(content=jpeg_bytes, media_type="image/jpeg")
 
 
@@ -590,7 +613,8 @@ def update_cbz_page_bubbles_route(
 ):
     settings, db = _ctx(request)
     cbz_path, exp = resolve_cbz_target(path, export_id, request, settings, db)
-    entries = _list_cbz_entries_or_400(cbz_path)
+    is_managed_export = exp is not None
+    entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=is_managed_export)
     page_count = len(entries)
     _resolve_page_or_400(page, page_count)
 
@@ -599,12 +623,17 @@ def update_cbz_page_bubbles_route(
             img = open_cbz_page_image(zf, entries[page - 1])
             w, h = img.size
     except (ValueError, zipfile.BadZipFile, OSError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        detail = (
+            "Não foi possível ler a página do CBZ da exportação."
+            if is_managed_export
+            else str(exc)
+        )
+        raise HTTPException(status_code=400, detail=detail) from exc
 
     _, bmap = _load_cbz_bubble_map(
         cbz_path,
         page_count,
-        prefer_embedded=exp is not None,
+        prefer_embedded=is_managed_export,
         default_direction=_export_default_direction(db, exp),
     )
     page_data = _apply_page_update(bmap, page, payload, w, h)
@@ -613,7 +642,10 @@ def update_cbz_page_bubbles_route(
         try:
             write_embedded_bubbles_json_atomic(cbz_path, bmap)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=400,
+                detail="Não foi possível atualizar o CBZ da exportação.",
+            ) from exc
         file_size = cbz_path.stat().st_size
         doc_hash = koreader_partial_md5(cbz_path)
         db.update_export_file_meta(int(exp["id"]), file_size, doc_hash)

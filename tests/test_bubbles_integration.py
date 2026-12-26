@@ -1214,13 +1214,13 @@ def test_path_guard_rejects_unc_and_restricts_lan_clients(
 
     def guarded_exists(self: Path) -> bool:
         s = str(self)
-        if s.startswith(("\\\\", "//")):
+        if s.replace("\\", "/").startswith("//"):
             raise AssertionError(f"Path.exists must not be called on UNC path: {s}")
         return orig_exists(self)
 
     def guarded_resolve(self: Path, strict: bool = False) -> Path:
         s = str(self)
-        if s.startswith(("\\\\", "//")):
+        if s.replace("\\", "/").startswith("//"):
             raise AssertionError(f"Path.resolve must not be called on UNC path: {s}")
         return orig_resolve(self, strict=strict)
 
@@ -1230,8 +1230,13 @@ def test_path_guard_rejects_unc_and_restricts_lan_clients(
     with TestClient(app) as local_client:
         app.state.db.create_export_target("Kindle USB", str(usb_root))
 
-        # UNC paths blocked unconditionally before Path.exists/resolve
-        for unc in (r"\\evil-server\share\x.cbz", "//evil-server/share/x.cbz"):
+        # UNC paths (including mixed separators) blocked unconditionally before Path.exists/resolve
+        for unc in (
+            r"\\evil-server\share\x.cbz",
+            "//evil-server/share/x.cbz",
+            r"\/evil-server\share\x.cbz",
+            r"/\evil-server/share/x.cbz",
+        ):
             r_get = local_client.get("/api/bubbles/cbz", params={"path": unc})
             assert r_get.status_code in (400, 403)
             r_img = local_client.get("/api/bubbles/cbz/page-image", params={"path": unc, "page": 1})
@@ -1551,6 +1556,59 @@ def test_bubbles_api_chapter_external_cbz_managed_export_and_detect_page(
         )
         assert r_det_exp.status_code == 200
         assert len(r_det_exp.json()["bubbles"]) == 2
+
+        # Corrupt managed export CBZ returns 400 without leaking server file_path
+        bad_exp_path = cfg.exports_dir / "corrupt_managed.cbz"
+        bad_exp_path.parent.mkdir(parents=True, exist_ok=True)
+        bad_exp_path.write_bytes(b"corrupt zip bytes")
+        bad_exp = db.create_export(
+            series_id=sid,
+            title="Corrupt Managed",
+            fmt="cbz",
+            preset_id="koreader",
+            file_path=str(bad_exp_path),
+            file_size=bad_exp_path.stat().st_size,
+            original_size=100,
+            kosync_hash="deadbeef",
+            page_count=1,
+            chapter_ids=[cid],
+        )
+        bad_exp_id = int(bad_exp["id"])
+        for resp in (
+            client.get("/api/bubbles/cbz", params={"export_id": bad_exp_id}),
+            client.get("/api/bubbles/cbz/page-image", params={"export_id": bad_exp_id, "page": 1}),
+            client.put(
+                "/api/bubbles/cbz/page",
+                params={"export_id": bad_exp_id, "page": 1},
+                json={"bubbles": [], "edited": True},
+            ),
+            client.post("/api/bubbles/detect-page", json={"export_id": bad_exp_id, "page": 1}),
+        ):
+            assert resp.status_code == 400
+            detail = resp.json().get("detail", "")
+            assert str(bad_exp_path) not in detail
+            assert str(bad_exp_path).replace("\\", "/") not in detail
+            assert bad_exp_path.name not in resp.text
+            assert str(cfg.exports_dir) not in detail
+
+        # Corrupt write_embedded_bubbles_json_atomic error is also sanitized on managed export_id
+        orig_write_emb = routes_bubbles_mod.write_embedded_bubbles_json_atomic
+
+        def fail_write(_path, _payload):
+            raise ValueError(f"Invalid CBZ archive '{managed_path}': simulated failure")
+
+        monkeypatch.setattr(routes_bubbles_mod, "write_embedded_bubbles_json_atomic", fail_write)
+        r_write_err = client.put(
+            "/api/bubbles/cbz/page",
+            params={"export_id": exp_id, "page": 1},
+            json={"bubbles": [], "edited": True},
+        )
+        assert r_write_err.status_code == 400
+        write_detail = r_write_err.json().get("detail", "")
+        assert str(managed_path) not in write_detail
+        assert str(managed_path).replace("\\", "/") not in write_detail
+        assert managed_path.name not in r_write_err.text
+        monkeypatch.setattr(routes_bubbles_mod, "write_embedded_bubbles_json_atomic", orig_write_emb)
 
         # Plugin zip packaging & USB install (using stub .lua files)
         r_zip = client.get("/api/koreader/komabubbles.zip")
