@@ -1735,15 +1735,31 @@ def test_cli_backward_compatible_and_bubbles_subcommands():
     assert inst_args.bubbles_command == "install-plugin"
     assert inst_args.target_dir == r"F:\koreader\plugins"
 
-    for mod in (
-        "torch",
-        "torchvision",
-        "transformers",
-        "ultralytics",
-        "huggingface_hub",
-        "safetensors",
-    ):
-        assert mod not in sys.modules, f"{mod} should not be imported by CLI parsing"
+    import os
+
+    src_dir = str(Path(__file__).resolve().parents[1] / "src")
+    env = os.environ.copy()
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{existing_pp}" if existing_pp else src_dir
+    script = (
+        "import sys\n"
+        "from komahub.cli import build_parser\n"
+        "p = build_parser()\n"
+        "p.parse_args(['--port', '9001', '--reload'])\n"
+        "p.parse_args(['bubbles', 'status'])\n"
+        "p.parse_args(['bubbles', 'scan', r'F:\\books\\mangas', '--mode', 'missing_only'])\n"
+        "heavy = ('torch', 'torchvision', 'transformers', 'ultralytics', 'huggingface_hub', 'safetensors')\n"
+        "loaded = [m for m in heavy if m in sys.modules]\n"
+        "assert not loaded, f'Heavy AI packages imported by CLI parsing: {loaded}'\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"CLI lazy import check failed:\n{proc.stdout}\n{proc.stderr}"
 
 
 def test_web_ui_bubbles_assets_and_dom_ids(tmp_path: Path):
