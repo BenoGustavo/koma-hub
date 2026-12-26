@@ -243,9 +243,14 @@ def parse_comic_info_bytes(data: bytes) -> dict[str, Any]:
     if root_tag != "comicinfo":
         return meta
 
+    fields: dict[str, str] = {}
+    for el in root:
+        local_name = el.tag.split("}")[-1]
+        if local_name not in fields and el.text:
+            fields[local_name] = el.text.strip()
+
     def get_text(tag: str) -> str:
-        el = root.find(tag)
-        return el.text.strip() if el is not None and el.text else ""
+        return fields.get(tag, "")
 
     meta["series"] = get_text("Series")
     meta["title"] = get_text("Title")
