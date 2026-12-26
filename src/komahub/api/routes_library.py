@@ -29,7 +29,11 @@ from komahub.models import (
     WatchScanRequest,
 )
 from komahub.api.routes_bubbles import is_loopback, reject_unc
-from komahub.api.routes_collections import resolve_profile_id
+from komahub.api.routes_collections import (
+    cleanup_chapter_opds_cache,
+    delete_series_with_files,
+    resolve_profile_id,
+)
 from komahub.services.health import inspect_series_health
 from komahub.services.imaging import is_image_file, list_sorted_images
 from komahub.services.importer import (
@@ -135,12 +139,7 @@ def delete_series(request: Request, series_id: int):
     series = db.get_series(series_id)
     if not series:
         raise HTTPException(status_code=404, detail="Série não encontrada.")
-    db.delete_series(series_id)
-    shutil.rmtree(settings.library_dir / f"series_{series_id}", ignore_errors=True)
-    shutil.rmtree(settings.exports_dir / f"series_{series_id}", ignore_errors=True)
-    cover = series.get("cover_path")
-    if cover:
-        Path(cover).unlink(missing_ok=True)
+    delete_series_with_files(settings, db, series)
     return {"deleted": True, "series_id": series_id}
 
 
@@ -263,11 +262,12 @@ def update_chapter_route(request: Request, chapter_id: int, payload: ChapterUpda
 
 @router.delete("/chapters/{chapter_id}")
 def delete_chapter(request: Request, chapter_id: int):
-    _, db = _ctx(request)
+    settings, db = _ctx(request)
     chap = db.delete_chapter(chapter_id)
     if not chap:
         raise HTTPException(status_code=404, detail="Capítulo não encontrado.")
     shutil.rmtree(Path(chap["folder_path"]), ignore_errors=True)
+    cleanup_chapter_opds_cache(settings, [chapter_id])
     return {"deleted": True, "chapter_id": chapter_id}
 
 

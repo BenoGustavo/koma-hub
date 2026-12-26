@@ -59,6 +59,28 @@ def resolve_profile_id(request: Request) -> int:
     return 1
 
 
+def cleanup_chapter_opds_cache(settings, chapter_ids: list[int]) -> None:
+    if not chapter_ids or not settings.opds_cache_dir.exists():
+        return
+    for cid in chapter_ids:
+        for cached in settings.opds_cache_dir.glob(f"*/ch_{cid}.*"):
+            cached.unlink(missing_ok=True)
+
+
+def delete_series_with_files(settings, db, series: dict) -> None:
+    sid = int(series["id"])
+    chapter_ids = [int(c["id"]) for c in db.list_chapters(sid)]
+    db.delete_series(sid)
+    shutil.rmtree(settings.library_dir / f"series_{sid}", ignore_errors=True)
+    shutil.rmtree(settings.exports_dir / f"series_{sid}", ignore_errors=True)
+    if series.get("cover_path"):
+        Path(series["cover_path"]).unlink(missing_ok=True)
+    if settings.covers_dir.exists():
+        for vol_cover in settings.covers_dir.glob(f"series_{sid}_vol_*"):
+            vol_cover.unlink(missing_ok=True)
+    cleanup_chapter_opds_cache(settings, chapter_ids)
+
+
 # ---- Libraries ----
 
 
@@ -464,16 +486,25 @@ async def upload_volume_cover(request: Request, series_id: int, volume: str, fil
     if not db.get_series(series_id):
         raise HTTPException(status_code=404, detail="Série não encontrada.")
     slug = _safe_vol_slug(volume)
-    tmp = settings.tmp_dir / f"vol_cover_{series_id}_{slug}.img"
-    tmp.write_bytes(await file.read())
+    tmp: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile(
+            dir=settings.tmp_dir,
+            prefix=f"vol_cover_{series_id}_{slug}_",
+            suffix=".img",
+            delete=False,
+        ) as tf:
+            tmp = Path(tf.name)
+            while chunk := await file.read(1024 * 1024):
+                tf.write(chunk)
         dest = settings.covers_dir / f"series_{series_id}_vol_{slug}.jpg"
         make_cover_thumbnail(tmp, dest, max_size=(900, 1350))
         return db.set_volume_cover(series_id, volume, str(dest))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Imagem de capa inválida: {exc}") from exc
     finally:
-        tmp.unlink(missing_ok=True)
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 @router.post("/series/{series_id}/volumes/{volume}/cover/from-page")
@@ -631,11 +662,7 @@ def bulk_series_action(request: Request, payload: BulkSeriesActionRequest):
             existing_cats.add(payload.category_id)
             db.set_series_categories(sid, list(existing_cats))
         elif payload.action == "delete":
-            db.delete_series(sid)
-            shutil.rmtree(settings.library_dir / f"series_{sid}", ignore_errors=True)
-            shutil.rmtree(settings.exports_dir / f"series_{sid}", ignore_errors=True)
-            if ser.get("cover_path"):
-                Path(ser["cover_path"]).unlink(missing_ok=True)
+            delete_series_with_files(settings, db, ser)
         affected += 1
     return {"action": payload.action, "affected": affected}
 
