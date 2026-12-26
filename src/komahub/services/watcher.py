@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import shutil
 from pathlib import Path
 from typing import Any
@@ -10,29 +9,12 @@ from komahub.db import Database
 from komahub.services.bubbles_core import sidecar_path_for_cbz
 from komahub.services.converter import sanitize_filename
 from komahub.services.imaging import list_sorted_images, natural_sort_key
-from komahub.services.importer import ARCHIVE_EXTENSIONS, import_archive_file, import_local_path
-
-
-def _fingerprint_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while True:
-            chunk = f.read(65536)
-            if not chunk:
-                break
-            h.update(chunk)
-    return f"file:{h.hexdigest()}"
-
-
-def _fingerprint_folder(folder: Path) -> str:
-    h = hashlib.sha256()
-    h.update(folder.name.encode("utf-8"))
-    for p in sorted(folder.rglob("*"), key=natural_sort_key):
-        if p.is_file():
-            rel = p.relative_to(folder).as_posix()
-            st = p.stat()
-            h.update(f"{rel}:{st.st_size}:{int(st.st_mtime)}".encode("utf-8"))
-    return f"dir:{h.hexdigest()}"
+from komahub.services.importer import (
+    ARCHIVE_EXTENSIONS,
+    fast_archive_fingerprint,
+    import_archive_file,
+    import_local_path,
+)
 
 
 def scan_watch_folder(
@@ -42,7 +24,7 @@ def scan_watch_folder(
 ) -> dict[str, Any]:
     """
     Scan watch folder (default: data/watch/) and automatically import new CBZ/ZIP/EPUB
-    files or series/chapter folders while skipping previously imported fingerprints.
+    files or series/chapter folders using the same active deduplication fingerprints as Local Import.
     """
     watch_dir = Path(folder_path).expanduser().resolve() if folder_path else settings.watch_dir
     watch_dir.mkdir(parents=True, exist_ok=True)
@@ -56,8 +38,8 @@ def scan_watch_folder(
             continue
 
         if entry.is_file() and entry.suffix.lower() in ARCHIVE_EXTENSIONS:
-            fp = _fingerprint_file(entry)
-            if db.has_imported_hash(fp):
+            fp = fast_archive_fingerprint(entry)
+            if db.has_active_imported_hash(fp):
                 skipped += 1
                 continue
             try:
@@ -82,25 +64,32 @@ def scan_watch_folder(
             )
             if not has_content:
                 continue
-            fp = _fingerprint_folder(entry)
-            if db.has_imported_hash(fp):
-                skipped += 1
-                continue
             try:
-                res = import_local_path(settings, db, str(entry), series_title=entry.name)
-                series = res["series"]
-                chapters = res["chapters"]
-                first_ch_id = int(chapters[0]["id"]) if chapters else None
-                db.record_imported_hash(fp, str(entry), int(series["id"]), first_ch_id)
-                imported.append(
-                    {
-                        "source": entry.name,
-                        "series_id": int(series["id"]),
-                        "series_title": series["title"],
-                        "chapters_imported": len(chapters),
-                        "chapter_ids": [int(c["id"]) for c in chapters],
-                    }
-                )
+                res = import_local_path(settings, db, str(entry), skip_duplicates=True)
+                chapters = res.get("chapters") or []
+                if not chapters:
+                    if res.get("skipped_count"):
+                        skipped += int(res["skipped_count"])
+                    continue
+                by_series: dict[int, list[int]] = {}
+                for ch in chapters:
+                    by_series.setdefault(int(ch["series_id"]), []).append(int(ch["id"]))
+                series_map = {
+                    int(s["id"]): s for s in (res.get("series_list") or []) if isinstance(s, dict) and s.get("id")
+                }
+                if res.get("series") and isinstance(res["series"], dict):
+                    series_map.setdefault(int(res["series"]["id"]), res["series"])
+                for sid, cids in by_series.items():
+                    ser = series_map.get(sid) or db.get_series(sid) or {"id": sid, "title": entry.name}
+                    imported.append(
+                        {
+                            "source": entry.name,
+                            "series_id": sid,
+                            "series_title": ser["title"],
+                            "chapters_imported": len(cids),
+                            "chapter_ids": cids,
+                        }
+                    )
             except Exception as exc:
                 errors.append({"source": entry.name, "error": str(exc)})
 
