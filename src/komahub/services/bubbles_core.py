@@ -6,11 +6,13 @@ import math
 import os
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
+
+T = TypeVar("T")
 
 if TYPE_CHECKING:
     from komahub.services.imaging import PageGeometryMeta
@@ -305,36 +307,43 @@ def filter_and_deduplicate_detections(
     return _nms_boxes(kept_bubbles + orphans + text_frees)
 
 
-def _order_panels(
-    panels: list[tuple[float, float, float, float]],
+def order_rects_in_bands(
+    items: list[T],
+    rect_of: Callable[[T], tuple[float, float, float, float]] | None = None,
+    *,
     is_rtl: bool,
-) -> list[tuple[float, float, float, float]]:
-    if len(panels) <= 1:
-        return list(panels)
+    min_overlap: float = 0.35,
+) -> list[T]:
+    """Group boxes into horizontal reading rows (>= min_overlap vertical overlap) and sort RTL or LTR."""
+    if len(items) <= 1:
+        return list(items)
 
-    bands: list[list[tuple[float, float, float, float]]] = []
-    for p in sorted(panels, key=lambda r: r[1]):
+    get_rect = rect_of or (lambda r: r)  # type: ignore[assignment,return-value]
+    pairs = [(item, get_rect(item)) for item in items]
+    bands: list[list[tuple[T, tuple[float, float, float, float]]]] = []
+    for pair in sorted(pairs, key=lambda p: p[1][1]):
+        _, rect = pair
         placed = False
         for band in bands:
-            band_top = min(r[1] for r in band)
-            band_bot = max(r[3] for r in band)
-            overlap = min(p[3], band_bot) - max(p[1], band_top)
-            min_h = min(p[3] - p[1], band_bot - band_top)
-            if min_h > 0.0 and (overlap / min_h) >= 0.35:
-                band.append(p)
+            band_top = min(r[1] for _, r in band)
+            band_bot = max(r[3] for _, r in band)
+            overlap = min(rect[3], band_bot) - max(rect[1], band_top)
+            min_h = min(rect[3] - rect[1], band_bot - band_top)
+            if min_h > 0.0 and (overlap / min_h) >= min_overlap:
+                band.append(pair)
                 placed = True
                 break
         if not placed:
-            bands.append([p])
+            bands.append([pair])
 
-    bands.sort(key=lambda band: min(r[1] for r in band))
-    ordered: list[tuple[float, float, float, float]] = []
+    bands.sort(key=lambda band: min(r[1] for _, r in band))
+    ordered: list[T] = []
     for band in bands:
         if is_rtl:
-            band.sort(key=lambda r: (-r[2], r[1]))
+            band.sort(key=lambda p: (-p[1][2], p[1][1]))
         else:
-            band.sort(key=lambda r: (r[0], r[1]))
-        ordered.extend(band)
+            band.sort(key=lambda p: (p[1][0], p[1][1]))
+        ordered.extend(item for item, _ in band)
     return ordered
 
 
@@ -423,7 +432,7 @@ def _order_half_bubbles(
     if not half_panels:
         return _order_bubbles_in_group(half_bubbles, is_rtl)
 
-    ordered_panels = _order_panels(half_panels, is_rtl)
+    ordered_panels = order_rects_in_bands(half_panels, is_rtl=is_rtl)
     buckets: list[list[dict[str, Any]]] = [[] for _ in ordered_panels]
 
     for bubble in half_bubbles:

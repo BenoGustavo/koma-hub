@@ -6,6 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 from komahub.models import PanelBox
+from komahub.services.bubbles_core import order_rects_in_bands
 
 
 @dataclass
@@ -157,40 +158,6 @@ def _split_recursive(
     return [rect]
 
 
-def _sort_panels(rects: list[_Rect], direction: str = "rtl") -> list[_Rect]:
-    """Order panels by horizontal reading rows top-to-bottom, and RTL (or LTR) within each row."""
-    if len(rects) <= 1:
-        return rects
-
-    # Group panels that overlap significantly vertically into rows
-    remaining = sorted(rects, key=lambda r: r.y0)
-    rows: list[list[_Rect]] = []
-
-    for r in remaining:
-        placed = False
-        for row in rows:
-            row_top = min(x.y0 for x in row)
-            row_bot = max(x.y1 for x in row)
-            overlap = min(r.y1, row_bot) - max(r.y0, row_top)
-            min_h = min(r.h, row_bot - row_top)
-            if min_h > 0 and (overlap / min_h) >= 0.35:
-                row.append(r)
-                placed = True
-                break
-        if not placed:
-            rows.append([r])
-
-    rows.sort(key=lambda row: min(x.y0 for x in row))
-    ordered: list[_Rect] = []
-    for row in rows:
-        if direction.lower() == "rtl":
-            row.sort(key=lambda r: -r.x1)
-        else:
-            row.sort(key=lambda r: r.x0)
-        ordered.extend(row)
-    return ordered
-
-
 def detect_panels_from_image(img: Image.Image, direction: str = "rtl") -> list[PanelBox]:
     """Detect manga/comic panel bounding boxes in normalized [0..1] coordinates."""
     orig_w, orig_h = img.size
@@ -209,7 +176,11 @@ def detect_panels_from_image(img: Image.Image, direction: str = "rtl") -> list[P
     if not rects:
         return [PanelBox(index=0, x=0.0, y=0.0, w=1.0, h=1.0)]
 
-    ordered = _sort_panels(rects, direction=direction)
+    ordered = order_rects_in_bands(
+        rects,
+        lambda r: (float(r.x0), float(r.y0), float(r.x1), float(r.y1)),
+        is_rtl=(direction.lower() == "rtl"),
+    )
     pad_x = 0.008
     pad_y = 0.006
 
