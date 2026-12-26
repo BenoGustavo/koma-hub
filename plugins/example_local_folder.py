@@ -74,8 +74,18 @@ class LocalInboxPlugin(BaseConnector):
             )
         return results
 
+    def _safe_inbox_path(self, *parts: str) -> Path:
+        inbox = self._inbox_dir().resolve()
+        target = (inbox.joinpath(*parts)).resolve()
+        if not target.is_relative_to(inbox):
+            raise ValueError("Caminho inválido fora da pasta de inbox.")
+        return target
+
     async def list_chapters(self, work_id: str) -> list[ConnectorChapterItem]:
-        work_dir = self._inbox_dir() / work_id
+        try:
+            work_dir = self._safe_inbox_path(work_id)
+        except ValueError:
+            return []
         if not work_dir.exists() or not work_dir.is_dir():
             return []
 
@@ -105,7 +115,7 @@ class LocalInboxPlugin(BaseConnector):
         return chapters
 
     async def fetch_chapter(self, work_id: str, chapter_id: str) -> ConnectorDownloadResult:
-        target = self._inbox_dir() / work_id / chapter_id
+        target = self._safe_inbox_path(work_id, chapter_id)
         if not target.exists():
             raise FileNotFoundError(f"Capítulo não encontrado no inbox: {target}")
 

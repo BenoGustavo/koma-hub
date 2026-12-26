@@ -244,6 +244,11 @@ def delete_export_target(request: Request, target_id: int):
 
 @router.post("/exports/copy")
 def copy_exports(request: Request, payload: ExportCopyRequest):
+    if not is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: apenas acesso local pode copiar arquivos para pastas do computador.",
+        )
     db = request.app.state.db
     dest_path = payload.destination_path
     if payload.target_id is not None:
@@ -253,6 +258,7 @@ def copy_exports(request: Request, payload: ExportCopyRequest):
         dest_path = target["path"]
     if not dest_path:
         raise HTTPException(status_code=400, detail="Informe um destino salvo ou um caminho de pasta.")
+    reject_unc(dest_path)
     try:
         return copy_exports_to_destination(db, payload.export_ids, Path(dest_path))
     except ValueError as exc:

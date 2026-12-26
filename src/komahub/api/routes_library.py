@@ -27,7 +27,7 @@ from komahub.models import (
     WatchAutomationStatusOut,
     WatchScanRequest,
 )
-from komahub.api.routes_bubbles import reject_unc
+from komahub.api.routes_bubbles import is_loopback, reject_unc
 from komahub.api.routes_collections import resolve_profile_id
 from komahub.services.health import inspect_series_health
 from komahub.services.imaging import is_image_file, list_sorted_images
@@ -272,6 +272,11 @@ def delete_chapter(request: Request, chapter_id: int):
 
 @router.post("/import/local/inspect")
 def inspect_local_import_path(request: Request, payload: LocalImportRequest):
+    if not is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: apenas acesso local pode inspecionar caminhos do disco.",
+        )
     reject_unc(payload.path)
     _, db = _ctx(request)
     try:
@@ -291,6 +296,12 @@ def inspect_local_import_path(request: Request, payload: LocalImportRequest):
 
 @router.post("/import/local")
 def import_from_local_path(request: Request, payload: LocalImportRequest):
+    if not is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: apenas acesso local pode importar caminhos do disco.",
+        )
+    reject_unc(payload.path)
     settings, db = _ctx(request)
     try:
         return import_local_path(
@@ -314,6 +325,11 @@ def import_from_local_path(request: Request, payload: LocalImportRequest):
 
 @router.post("/import/local/async", status_code=202)
 def enqueue_local_import(request: Request, payload: LocalImportRequest):
+    if not is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: apenas acesso local pode importar caminhos do disco.",
+        )
     reject_unc(payload.path)
     try:
         return request.app.state.jobs.submit_local_import(payload)
@@ -454,6 +470,13 @@ def get_watch_automation(request: Request):
 
 @router.put("/watch/automation", response_model=WatchAutomationStatusOut)
 def update_watch_automation(request: Request, payload: WatchAutomationConfig):
+    if not is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: apenas acesso local pode configurar a pasta vigiada.",
+        )
+    if payload.folder_path.strip():
+        reject_unc(payload.folder_path)
     watcher = request.app.state.auto_watcher
     watcher.save_config(payload)
     return watcher.get_status()
@@ -465,5 +488,12 @@ def run_watch_scan(
     payload: WatchScanRequest | None = None,
     sync_convert: bool = Query(default=False),
 ):
+    if not is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: apenas acesso local pode escanear pastas do computador.",
+        )
     folder = payload.folder_path if payload else None
+    if folder and folder.strip():
+        reject_unc(folder)
     return request.app.state.auto_watcher.run_once(folder_override=folder, sync_convert=sync_convert)
