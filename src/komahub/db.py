@@ -965,13 +965,31 @@ class Database:
 
     def list_all_kosync_progress(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
-            rows = conn.execute("SELECT * FROM kosync_progress ORDER BY timestamp DESC").fetchall()
+            rows = conn.execute(
+                """
+                SELECT
+                    kp.*,
+                    e.id AS matched_export_id,
+                    e.series_id AS matched_series_id,
+                    COALESCE(e.title, '') AS export_title,
+                    COALESCE(s.title, '') AS series_title,
+                    s.cover_path AS matched_cover_path
+                FROM kosync_progress kp
+                LEFT JOIN exports e ON e.id = (
+                    SELECT e2.id FROM exports e2
+                    WHERE e2.kosync_hash = kp.document
+                    ORDER BY e2.created_at DESC
+                    LIMIT 1
+                )
+                LEFT JOIN series s ON s.id = e.series_id
+                ORDER BY kp.timestamp DESC
+                """
+            ).fetchall()
         results: list[dict[str, Any]] = []
         for r in rows:
             item = dict(r)
-            matched = self.find_export_by_kosync_hash(item["document"])
-            item["export_title"] = matched["title"] if matched else ""
-            item["series_title"] = matched["series_title"] if matched else ""
+            cover = item.pop("matched_cover_path", None)
+            item["has_cover"] = bool(cover and Path(cover).exists())
             results.append(item)
         return results
 
@@ -1242,21 +1260,19 @@ class Database:
                 }
             )
 
-        # Merge KOReader kosync activity matched to KomaHub exports
+        # Merge KOReader kosync activity matched to KomaHub exports (already joined in SQL)
         for k in self.list_all_kosync_progress()[:8]:
-            matched = self.find_export_by_kosync_hash(k["document"])
-            if not matched:
+            if k.get("matched_export_id") is None or k.get("matched_series_id") is None:
                 continue
-            s = self.get_series(int(matched["series_id"]))
             continue_items.append(
                 {
                     "source": "koreader",
-                    "series_id": int(matched["series_id"]),
-                    "series_title": matched["series_title"],
-                    "export_id": int(matched["id"]),
-                    "label": f"{matched['title']} ({k.get('device') or 'KOReader'})",
+                    "series_id": int(k["matched_series_id"]),
+                    "series_title": k["series_title"],
+                    "export_id": int(k["matched_export_id"]),
+                    "label": f"{k['export_title']} ({k.get('device') or 'KOReader'})",
                     "percent": round(float(k.get("percentage") or 0.0) * 100.0, 1),
-                    "has_cover": bool(s and s.get("has_cover")),
+                    "has_cover": bool(k.get("has_cover")),
                     "updated_at": datetime.fromtimestamp(int(k["timestamp"]), tz=timezone.utc).isoformat(),
                 }
             )
@@ -1460,10 +1476,36 @@ class Database:
                 FROM reading_lists rl ORDER BY rl.created_at DESC
                 """
             ).fetchall()
+            if not rows:
+                return []
+            list_ids = [int(r["id"]) for r in rows]
+            placeholders = ",".join("?" for _ in list_ids)
+            item_rows = conn.execute(
+                f"""
+                SELECT
+                    i.*, s.title AS series_title, s.cover_path,
+                    COALESCE(c.number, '') AS chapter_number,
+                    COALESCE(c.title, '') AS chapter_title
+                FROM reading_list_items i
+                JOIN series s ON s.id = i.series_id
+                LEFT JOIN chapters c ON c.id = i.chapter_id
+                WHERE i.reading_list_id IN ({placeholders})
+                ORDER BY i.position ASC, i.id ASC
+                """,
+                list_ids,
+            ).fetchall()
+
+        items_by_list: dict[int, list[dict[str, Any]]] = {lid: [] for lid in list_ids}
+        for ir in item_rows:
+            d = dict(ir)
+            cover = d.pop("cover_path", None)
+            d["has_cover"] = bool(cover and Path(cover).exists())
+            items_by_list[int(d["reading_list_id"])].append(d)
+
         result: list[dict[str, Any]] = []
         for r in rows:
             d = dict(r)
-            d["items"] = self.list_reading_list_items(int(r["id"]))
+            d["items"] = items_by_list.get(int(r["id"]), [])
             result.append(d)
         return result
 
