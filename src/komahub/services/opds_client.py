@@ -13,15 +13,6 @@ from komahub.db import Database
 from komahub.models import OpdsBrowseOut, OpdsEntryOut, OpdsImportRequest, OpdsLink
 from komahub.services.importer import import_archive_file
 
-SUPPORTED_ACQUISITION_HINTS = (
-    "comicbook",
-    "cbz",
-    "epub",
-    "zip",
-    "octet-stream",
-)
-
-
 def _strip_ns(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 

@@ -5,7 +5,7 @@ import io
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
 
@@ -400,11 +400,6 @@ def _trim_black_scanner_borders_with_box(
     if (right - left) < w * 0.5 or (bottom - top) < h * 0.5:
         return img, full_box
     return img.crop((left, top, right, bottom)), (left, top, right, bottom)
-
-
-def trim_black_scanner_borders(img: Image.Image, dark_threshold: int = 28, max_ratio: float = 0.14) -> Image.Image:
-    """Pixel-exact trim of uniform dark/black outer scanner margins without clipping full-bleed dark art."""
-    return _trim_black_scanner_borders_with_box(img, dark_threshold=dark_threshold, max_ratio=max_ratio)[0]
 
 
 def _auto_crop_margins_with_box(
@@ -945,16 +940,3 @@ def make_cover_thumbnail(source_path: Path, dest_path: Path, max_size: tuple[int
         img.thumbnail(max_size, Image.Resampling.LANCZOS)
         img.save(dest_path, format="JPEG", quality=86, optimize=True)
     return dest_path
-
-
-def is_solid_image(img: Image.Image) -> bool:
-    extrema = ImageChops.difference(img.convert("L"), Image.new("L", img.size, 255)).getextrema()
-    return extrema == (0, 0)
-
-
-def iter_chapter_images(chapter_folders: Iterable[Path]) -> list[tuple[int, Path]]:
-    result: list[tuple[int, Path]] = []
-    for idx, folder in enumerate(chapter_folders):
-        for img_path in list_sorted_images(folder):
-            result.append((idx, img_path))
-    return result

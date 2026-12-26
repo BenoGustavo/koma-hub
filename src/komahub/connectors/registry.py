@@ -109,6 +109,3 @@ class ConnectorRegistry:
 
     def get(self, connector_id: str) -> BaseConnector | None:
         return self._connectors.get(connector_id)
-
-    def get_source_file(self, connector_id: str) -> str:
-        return self._source_files.get(connector_id, "")

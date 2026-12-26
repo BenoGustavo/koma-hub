@@ -79,19 +79,6 @@ CREATE TABLE IF NOT EXISTS custom_presets (
     created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS reading_progress (
-    series_id INTEGER NOT NULL,
-    chapter_id INTEGER NOT NULL,
-    page_index INTEGER NOT NULL DEFAULT 0,
-    total_pages INTEGER NOT NULL DEFAULT 1,
-    percent REAL NOT NULL DEFAULT 0.0,
-    mode TEXT NOT NULL DEFAULT 'rtl',
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (series_id, chapter_id),
-    FOREIGN KEY (series_id) REFERENCES series(id) ON DELETE CASCADE,
-    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
-);
-
 CREATE TABLE IF NOT EXISTS kosync_users (
     username TEXT PRIMARY KEY,
     password_hash TEXT NOT NULL,
@@ -343,15 +330,19 @@ class Database:
                 """,
                 (now,),
             )
-            # Migrate legacy reading_progress rows into profile_reading_progress (profile 1)
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO profile_reading_progress
-                    (profile_id, series_id, chapter_id, page_index, total_pages, percent, mode, updated_at)
-                SELECT 1, series_id, chapter_id, page_index, total_pages, percent, mode, updated_at
-                FROM reading_progress
-                """
-            )
+            # Migrate legacy reading_progress rows only if the pre-v1 table exists
+            has_legacy_progress = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reading_progress'"
+            ).fetchone()
+            if has_legacy_progress:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO profile_reading_progress
+                        (profile_id, series_id, chapter_id, page_index, total_pages, percent, mode, updated_at)
+                    SELECT 1, series_id, chapter_id, page_index, total_pages, percent, mode, updated_at
+                    FROM reading_progress
+                    """
+                )
 
     # ---- Series ----
 
