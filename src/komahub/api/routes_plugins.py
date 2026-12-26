@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from komahub.api.routes_bubbles import is_loopback
 from komahub.models import (
     ConnectorChapterItem,
     ConnectorImportRequest,
@@ -33,6 +34,11 @@ from komahub.services.plugin_repos import (
 router = APIRouter(tags=["plugins"])
 
 
+def _require_loopback(request: Request, detail: str) -> None:
+    if not is_loopback(request):
+        raise HTTPException(status_code=403, detail=detail)
+
+
 @router.get("/api/plugins")
 def list_plugins(request: Request):
     registry = request.app.state.registry
@@ -46,6 +52,7 @@ def list_plugins(request: Request):
 
 @router.post("/api/plugins/reload")
 def reload_plugins(request: Request):
+    _require_loopback(request, "Acesso negado: apenas acesso local pode recarregar plugins.")
     registry = request.app.state.registry
     registry.reload()
     return {
@@ -282,6 +289,7 @@ def get_plugin_settings(request: Request, connector_id: str):
 
 @router.put("/api/plugins/{connector_id}/settings")
 def update_plugin_settings(request: Request, connector_id: str, payload: PluginSettingsUpdate):
+    _require_loopback(request, "Acesso negado: apenas acesso local pode alterar configurações de plugins.")
     registry = request.app.state.registry
     db = request.app.state.db
     conn = registry.get(connector_id)
@@ -293,6 +301,7 @@ def update_plugin_settings(request: Request, connector_id: str, payload: PluginS
 
 @router.delete("/api/plugins/installed/{source_file}")
 def remove_installed_plugin(request: Request, source_file: str):
+    _require_loopback(request, "Acesso negado: apenas acesso local pode remover plugins instalados.")
     settings = request.app.state.settings
     registry = request.app.state.registry
     try:
@@ -313,6 +322,7 @@ def list_plugin_repos(request: Request):
 
 @router.post("/api/plugin-repos", response_model=PluginRepoOut, status_code=201)
 def add_plugin_repo(request: Request, payload: PluginRepoCreate):
+    _require_loopback(request, "Acesso negado: apenas acesso local pode adicionar repositórios de plugins.")
     db = request.app.state.db
     try:
         return db.create_plugin_repo(payload.name, payload.url)
@@ -322,6 +332,7 @@ def add_plugin_repo(request: Request, payload: PluginRepoCreate):
 
 @router.delete("/api/plugin-repos/{repo_id}")
 def remove_plugin_repo(request: Request, repo_id: int):
+    _require_loopback(request, "Acesso negado: apenas acesso local pode remover repositórios de plugins.")
     if not request.app.state.db.delete_plugin_repo(repo_id):
         raise HTTPException(status_code=404, detail="Repositório não encontrado.")
     return {"deleted": True, "repo_id": repo_id}
@@ -329,6 +340,7 @@ def remove_plugin_repo(request: Request, repo_id: int):
 
 @router.get("/api/plugin-repos/{repo_id}/catalog")
 async def browse_plugin_repo(request: Request, repo_id: int):
+    _require_loopback(request, "Acesso negado: apenas acesso local pode ler catálogos de repositórios de plugins.")
     db = request.app.state.db
     registry = request.app.state.registry
     repo = db.get_plugin_repo(repo_id)
@@ -342,6 +354,7 @@ async def browse_plugin_repo(request: Request, repo_id: int):
 
 @router.post("/api/plugin-repos/install")
 async def install_repo_plugin(request: Request, payload: PluginInstallRequest):
+    _require_loopback(request, "Acesso negado: apenas acesso local pode instalar plugins.")
     settings = request.app.state.settings
     registry = request.app.state.registry
     try:
