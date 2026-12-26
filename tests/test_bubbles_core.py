@@ -271,3 +271,343 @@ def test_clamp_bubble_drops_sub_rounding_zero_boxes_and_bounds_edge_sum():
     assert bubbles[0]["x"] + bubbles[0]["w"] <= 1.0
     assert bubbles[0]["y"] + bubbles[0]["h"] <= 1.0
 
+
+def test_two_step_crop_and_rotate_cw_90_projection(tmp_path: Path):
+    from PIL import ImageDraw
+
+    from komahub.models import SpreadMode
+    from komahub.services.bubbles_core import transform_bubbles_for_page
+    from komahub.services.imaging import PageGeometryMeta, process_page_image_with_meta
+
+    # 600x800 image: 40px black scanner border + 40px white margin + mid-gray inner content
+    page_path = tmp_path / "two_step.png"
+    img = Image.new("RGB", (600, 800), (0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([40, 40, 559, 759], fill=(255, 255, 255))
+    draw.rectangle([80, 80, 519, 719], fill=(90, 110, 130))
+    img.save(page_path, format="PNG")
+
+    results = process_page_image_with_meta(
+        page_path,
+        auto_crop=True,
+        crop_threshold=244,
+        spread_mode=SpreadMode.KEEP,
+        grayscale=False,
+        contrast=1.0,
+        gamma=1.0,
+        max_width=None,
+        max_height=None,
+        crop_black_borders=True,
+        slice_webtoon=True,  # Non-webtoon page must stay split_kind="none"
+    )
+    assert len(results) == 1
+    cropped_img, meta = results[0]
+    assert meta.split_kind == "none"
+    assert meta.rotated_cw_90 is False
+    cx0, cy0, cx1, cy1 = meta.crop_box
+    # Both 40px black border and 40px white margin were composed (minus 6px safe pad)
+    assert 0.11 <= cx0 <= 0.135
+    assert 0.08 <= cy0 <= 0.105
+    assert 0.865 <= cx1 <= 0.89
+    assert 0.895 <= cy1 <= 0.92
+    assert cropped_img.width == pytest.approx(600 * (cx1 - cx0), abs=2)
+    assert cropped_img.height == pytest.approx(800 * (cy1 - cy0), abs=2)
+
+    inner_bubble = {"x": 0.25, "y": 0.25, "w": 0.20, "h": 0.15, "kind": "bubble", "conf": 0.9}
+    margin_bubble = {"x": 0.01, "y": 0.01, "w": 0.04, "h": 0.04, "kind": "bubble", "conf": 0.8}
+    mapped = transform_bubbles_for_page([inner_bubble, margin_bubble], meta)
+    assert mapped is not None
+    assert len(mapped) == 1
+    cw = cx1 - cx0
+    ch = cy1 - cy0
+    assert mapped[0]["x"] == pytest.approx((0.25 - cx0) / cw, abs=1e-4)
+    assert mapped[0]["y"] == pytest.approx((0.25 - cy0) / ch, abs=1e-4)
+    assert mapped[0]["w"] == pytest.approx(0.20 / cw, abs=1e-4)
+    assert mapped[0]["h"] == pytest.approx(0.15 / ch, abs=1e-4)
+
+    # Degenerate crop_box must never divide by zero
+    degen = PageGeometryMeta(crop_box=(0.5, 0.5, 0.5, 0.5), split_kind="none", rotated_cw_90=False)
+    assert transform_bubbles_for_page([inner_bubble], degen) == []
+
+    # SpreadMode.ROTATE rotates 90 deg CW: (x, y, w, h) -> (1 - y - h, x, h, w)
+    spread_path = tmp_path / "spread.png"
+    spread = Image.new("RGB", (1200, 600), (120, 120, 120))
+    spread.save(spread_path, format="PNG")
+    rot_results = process_page_image_with_meta(
+        spread_path,
+        auto_crop=False,
+        crop_threshold=244,
+        spread_mode=SpreadMode.ROTATE,
+        grayscale=False,
+        contrast=1.0,
+        gamma=1.0,
+        max_width=None,
+        max_height=None,
+    )
+    assert len(rot_results) == 1
+    rot_img, rot_meta = rot_results[0]
+    assert rot_img.size == (600, 1200)
+    assert rot_meta.rotated_cw_90 is True
+    assert rot_meta.split_kind == "none"
+    rot_mapped = transform_bubbles_for_page(
+        [{"x": 0.10, "y": 0.20, "w": 0.30, "h": 0.15, "kind": "manual", "conf": 1.0}],
+        rot_meta,
+    )
+    assert rot_mapped is not None
+    assert len(rot_mapped) == 1
+    assert rot_mapped[0]["x"] == pytest.approx(1.0 - 0.20 - 0.15, abs=1e-5)
+    assert rot_mapped[0]["y"] == pytest.approx(0.10, abs=1e-5)
+    assert rot_mapped[0]["w"] == pytest.approx(0.15, abs=1e-5)
+    assert rot_mapped[0]["h"] == pytest.approx(0.30, abs=1e-5)
+
+    # SpreadMode.SPLIT_RTL emits spread_right then spread_left across x = 0.5
+    rtl_results = process_page_image_with_meta(
+        spread_path,
+        auto_crop=False,
+        crop_threshold=244,
+        spread_mode=SpreadMode.SPLIT_RTL,
+        grayscale=False,
+        contrast=1.0,
+        gamma=1.0,
+        max_width=None,
+        max_height=None,
+    )
+    assert [m.split_kind for _, m in rtl_results] == ["spread_right", "spread_left"]
+    split_bubbles = [
+        {"x": 0.10, "y": 0.20, "w": 0.10, "h": 0.15, "kind": "bubble", "conf": 0.9},  # left only
+        {"x": 0.70, "y": 0.30, "w": 0.10, "h": 0.15, "kind": "bubble", "conf": 0.9},  # right only
+        {"x": 0.45, "y": 0.50, "w": 0.10, "h": 0.10, "kind": "bubble", "conf": 0.9},  # straddles 0.5
+    ]
+    right_mapped = transform_bubbles_for_page(split_bubbles, rtl_results[0][1])
+    left_mapped = transform_bubbles_for_page(split_bubbles, rtl_results[1][1])
+    assert right_mapped is not None and left_mapped is not None
+    assert len(right_mapped) == 2
+    assert right_mapped[0]["x"] == pytest.approx(0.40, abs=1e-5)
+    assert right_mapped[0]["w"] == pytest.approx(0.20, abs=1e-5)
+    assert right_mapped[1]["x"] == pytest.approx(0.0, abs=1e-5)
+    assert right_mapped[1]["w"] == pytest.approx(0.10, abs=1e-5)
+    assert len(left_mapped) == 2
+    assert left_mapped[0]["x"] == pytest.approx(0.20, abs=1e-5)
+    assert left_mapped[0]["w"] == pytest.approx(0.20, abs=1e-5)
+    assert left_mapped[1]["x"] == pytest.approx(0.90, abs=1e-5)
+    assert left_mapped[1]["w"] == pytest.approx(0.10, abs=1e-5)
+
+    # Tall webtoon strip returns split_kind="webtoon_slice" -> transform returns None
+    webtoon_path = tmp_path / "webtoon.png"
+    Image.new("RGB", (400, 2000), (200, 200, 200)).save(webtoon_path, format="PNG")
+    wt_results = process_page_image_with_meta(
+        webtoon_path,
+        auto_crop=False,
+        crop_threshold=244,
+        spread_mode=SpreadMode.KEEP,
+        grayscale=False,
+        contrast=1.0,
+        gamma=1.0,
+        max_width=400,
+        max_height=560,
+        slice_webtoon=True,
+    )
+    assert len(wt_results) > 1
+    assert all(m.split_kind == "webtoon_slice" for _, m in wt_results)
+    assert transform_bubbles_for_page([inner_bubble], wt_results[0][1]) is None
+
+    # Panel split into 2 panels returns split_kind="panel_split" -> transform returns None
+    panel_path = tmp_path / "panels.png"
+    pimg = Image.new("RGB", (600, 900), (255, 255, 255))
+    pdraw = ImageDraw.Draw(pimg)
+    pdraw.rectangle([30, 30, 570, 400], fill=(30, 30, 30))
+    pdraw.rectangle([30, 480, 570, 870], fill=(30, 30, 30))
+    pimg.save(panel_path, format="PNG")
+    panel_results = process_page_image_with_meta(
+        panel_path,
+        auto_crop=False,
+        crop_threshold=244,
+        spread_mode=SpreadMode.KEEP,
+        grayscale=False,
+        contrast=1.0,
+        gamma=1.0,
+        max_width=None,
+        max_height=None,
+        panel_split=True,
+    )
+    assert len(panel_results) == 2
+    assert all(m.split_kind == "panel_split" for _, m in panel_results)
+    assert transform_bubbles_for_page([inner_bubble], panel_results[0][1]) is None
+
+
+def test_page_editor_sync_updates_chapter_bubbles(tmp_path: Path):
+    from komahub.db import Database
+    from komahub.services.bubbles_core import sync_chapter_bubbles_on_rotate
+    from komahub.services.page_editor import (
+        delete_chapter_pages,
+        reorder_chapter_pages,
+        rotate_chapter_page,
+    )
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
+    cfg.ensure_directories()
+    db = Database(cfg.db_path)
+    series = db.create_series(title="Sync Test")
+    ch_dir = cfg.library_dir / f"series_{series['id']}" / "ch_1"
+    ch_dir.mkdir(parents=True)
+    for idx, color in enumerate(((200, 0, 0), (0, 200, 0), (0, 0, 200)), start=1):
+        Image.new("RGB", (400, 600), color).save(ch_dir / f"{idx:04d}.png", format="PNG")
+    chapter = db.create_chapter(
+        series_id=series["id"],
+        number="1",
+        folder_path=str(ch_dir),
+        page_count=3,
+        size_bytes=100,
+    )
+
+    # No-op when bubbles.json does not exist
+    reorder_chapter_pages(db, chapter["id"], [0, 1, 2])
+    assert not (ch_dir / "bubbles.json").exists()
+
+    bmap = make_empty_bubble_map(source_pages=3, direction="rtl")
+    bmap["manually_edited"] = True
+    bmap["pages"] = {
+        "1": {
+            "w": 400,
+            "h": 600,
+            "spread": False,
+            "edited": True,
+            "bubbles": [{"x": 0.10, "y": 0.20, "w": 0.30, "h": 0.15, "kind": "manual", "conf": 1.0}],
+        },
+        "2": {
+            "w": 400,
+            "h": 600,
+            "spread": False,
+            "edited": False,
+            "bubbles": [{"x": 0.50, "y": 0.50, "w": 0.10, "h": 0.10, "kind": "bubble", "conf": 0.8}],
+        },
+        "3": {
+            "w": 400,
+            "h": 600,
+            "spread": False,
+            "edited": False,
+            "bubbles": [{"x": 0.20, "y": 0.30, "w": 0.10, "h": 0.10, "kind": "bubble", "conf": 0.9}],
+        },
+    }
+    save_bubble_map_atomic(ch_dir / "bubbles.json", bmap)
+
+    # Reorder: old page 2 -> 1, old page 3 -> 2, old page 1 (edited) -> 3
+    reorder_chapter_pages(db, chapter["id"], [1, 2, 0])
+    after_reorder = load_bubble_map(ch_dir / "bubbles.json", expected_pages=3)
+    assert after_reorder is not None
+    assert after_reorder["pages"]["1"]["bubbles"][0]["x"] == 0.50
+    assert after_reorder["pages"]["2"]["bubbles"][0]["x"] == 0.20
+    assert after_reorder["pages"]["3"]["edited"] is True
+    assert after_reorder["pages"]["3"]["bubbles"][0]["x"] == 0.10
+
+    # Rotate new page index 2 ("3") by 90 deg CW
+    rotate_chapter_page(db, chapter["id"], 2, degrees=90)
+    after_rotate = load_bubble_map(ch_dir / "bubbles.json", expected_pages=3)
+    assert after_rotate is not None
+    rot_page = after_rotate["pages"]["3"]
+    assert rot_page["w"] == 600
+    assert rot_page["h"] == 400
+    assert rot_page["spread"] is True
+    assert rot_page["edited"] is True
+    rb = rot_page["bubbles"][0]
+    assert rb["x"] == pytest.approx(1.0 - 0.20 - 0.15, abs=1e-5)
+    assert rb["y"] == pytest.approx(0.10, abs=1e-5)
+    assert rb["w"] == pytest.approx(0.15, abs=1e-5)
+    assert rb["h"] == pytest.approx(0.30, abs=1e-5)
+
+    # Delete index 0 ("1"): old "2" -> "1", old "3" (edited+rotated) -> "2", source_pages -> 2
+    delete_chapter_pages(db, chapter["id"], [0])
+    after_delete = load_bubble_map(ch_dir / "bubbles.json", expected_pages=2)
+    assert after_delete is not None
+    assert after_delete["source_pages"] == 2
+    assert after_delete["manually_edited"] is True
+    assert set(after_delete["pages"].keys()) == {"1", "2"}
+    assert after_delete["pages"]["1"]["bubbles"][0]["x"] == 0.20
+    assert after_delete["pages"]["2"]["edited"] is True
+    assert after_delete["pages"]["2"]["w"] == 600
+    assert after_delete["pages"]["2"]["h"] == 400
+
+    # Verify 180 and 270 CW rotation helpers too
+    sync_chapter_bubbles_on_rotate(ch_dir, 1, 270)
+    after_270 = load_bubble_map(ch_dir / "bubbles.json", expected_pages=2)
+    assert after_270 is not None
+    b270 = after_270["pages"]["2"]["bubbles"][0]
+    assert after_270["pages"]["2"]["w"] == 400
+    assert after_270["pages"]["2"]["h"] == 600
+    assert b270["x"] == pytest.approx(0.10, abs=1e-5)
+    assert b270["y"] == pytest.approx(0.20, abs=1e-5)
+    assert b270["w"] == pytest.approx(0.30, abs=1e-5)
+    assert b270["h"] == pytest.approx(0.15, abs=1e-5)
+
+    sync_chapter_bubbles_on_rotate(ch_dir, 0, 180)
+    after_180 = load_bubble_map(ch_dir / "bubbles.json", expected_pages=2)
+    assert after_180 is not None
+    b180 = after_180["pages"]["1"]["bubbles"][0]
+    assert b180["x"] == pytest.approx(0.70, abs=1e-5)
+    assert b180["y"] == pytest.approx(0.60, abs=1e-5)
+    assert b180["w"] == pytest.approx(0.10, abs=1e-5)
+    assert b180["h"] == pytest.approx(0.10, abs=1e-5)
+
+
+def test_importer_extracts_embedded_komabubbles_json(tmp_path: Path):
+    from komahub.db import Database
+    from komahub.services.importer import import_archive_file
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
+    cfg.ensure_directories()
+    db = Database(cfg.db_path)
+
+    # Valid CBZ with UTF-8 BOM KomaBubbles.json and MuPDF-ordered filenames (page-1 before page01;
+    # natural_sort_key would sort page01 before page-1 because 'page' < 'page-')
+    cbz_ok = tmp_path / "Demo - Cap 01.cbz"
+    red_bytes = _img_bytes(40, 60, "PNG")
+    blue_buf = io.BytesIO()
+    Image.new("RGB", (40, 60), (0, 0, 255)).save(blue_buf, format="PNG")
+    blue_bytes = blue_buf.getvalue()
+
+    payload = make_empty_bubble_map(source_pages=2, direction="rtl")
+    payload["manually_edited"] = True
+    payload["pages"] = {
+        "1": {
+            "w": 40,
+            "h": 60,
+            "spread": False,
+            "edited": True,
+            "bubbles": [{"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2, "kind": "manual", "conf": 1.0}],
+        },
+        "2": {
+            "w": 40,
+            "h": 60,
+            "spread": False,
+            "edited": False,
+            "bubbles": [{"x": 0.5, "y": 0.5, "w": 0.2, "h": 0.2, "kind": "bubble", "conf": 0.85}],
+        },
+    }
+    bom_json = b"\xef\xbb\xbf" + json.dumps(payload).encode("utf-8")
+    with zipfile.ZipFile(cbz_ok, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("page01.png", red_bytes)
+        zf.writestr("page-1.png", blue_bytes)
+        zf.writestr("__MACOSX/KomaBubbles.json", "{}")
+        zf.writestr("sub/komabubbles.json", bom_json)
+
+    _series, chapter = import_archive_file(cfg, db, cbz_ok)
+    ch_dir = Path(chapter["folder_path"])
+    assert (ch_dir / "0001.png").read_bytes() == blue_bytes
+    assert (ch_dir / "0002.png").read_bytes() == red_bytes
+    saved = load_bubble_map(ch_dir / "bubbles.json", expected_pages=2)
+    assert saved is not None
+    assert saved["manually_edited"] is True
+    assert saved["pages"]["1"]["bubbles"][0]["x"] == 0.1
+    assert saved["pages"]["2"]["bubbles"][0]["x"] == 0.5
+
+    # Mismatched source_pages must NOT write bubbles.json
+    cbz_stale = tmp_path / "Demo - Cap 02.cbz"
+    stale_payload = make_empty_bubble_map(source_pages=99, direction="rtl")
+    with zipfile.ZipFile(cbz_stale, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("001.png", red_bytes)
+        zf.writestr("002.png", blue_bytes)
+        zf.writestr(EMBEDDED_FILENAME, json.dumps(stale_payload))
+
+    _series2, chapter2 = import_archive_file(cfg, db, cbz_stale)
+    assert not (Path(chapter2["folder_path"]) / "bubbles.json").exists()
+

@@ -11,6 +11,8 @@ from xml.etree import ElementTree as ET
 
 from komahub.config import Settings
 from komahub.db import Database
+from komahub.services.bubbles_core import save_bubble_map_atomic, validate_bubble_map
+from komahub.services.cbz_loader import mupdf_natcasecmp_key, read_embedded_bubbles_json
 from komahub.services.imaging import (
     is_image_file,
     list_sorted_images,
@@ -227,11 +229,13 @@ def import_image_bytes_as_chapter(
     language: str = "pt-BR",
     reading_direction: str = "rtl",
     tags: list[str] | None = None,
+    preserve_order: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     valid = [(name, data) for name, data in images if is_image_file(name) and data]
     if not valid:
         raise ValueError("Nenhuma imagem válida encontrada para importar.")
-    valid.sort(key=lambda pair: natural_sort_key(pair[0]))
+    if not preserve_order:
+        valid.sort(key=lambda pair: natural_sort_key(pair[0]))
 
     series = _ensure_series(
         db,
@@ -548,6 +552,15 @@ def import_archive_file(
     if not extracted:
         raise ValueError(f"Nenhuma imagem encontrada dentro de {archive_path.name}.")
 
+    raw_bubbles = read_embedded_bubbles_json(archive_path)
+    embedded_bubbles = (
+        validate_bubble_map(raw_bubbles, expected_pages=len(extracted))
+        if raw_bubbles is not None
+        else None
+    )
+    if embedded_bubbles is not None:
+        extracted.sort(key=lambda pair: mupdf_natcasecmp_key(pair[0]))
+
     stem = archive_path.stem
     resolved_series = series_title or meta.get("series") or infer_series_title_from_stem(stem)
     resolved_num = (
@@ -560,7 +573,7 @@ def import_archive_file(
     resolved_lang = meta.get("language") or language
     resolved_dir = meta.get("reading_direction") or reading_direction
 
-    return import_image_bytes_as_chapter(
+    series, chapter = import_image_bytes_as_chapter(
         settings,
         db,
         images=extracted,
@@ -575,7 +588,11 @@ def import_archive_file(
         language=resolved_lang,
         reading_direction=resolved_dir,
         tags=meta.get("tags"),
+        preserve_order=embedded_bubbles is not None,
     )
+    if embedded_bubbles is not None and chapter["page_count"] == len(extracted):
+        save_bubble_map_atomic(Path(chapter["folder_path"]) / "bubbles.json", embedded_bubbles)
+    return series, chapter
 
 
 def import_local_path(

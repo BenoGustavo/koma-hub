@@ -6,7 +6,10 @@ import math
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from komahub.services.imaging import PageGeometryMeta
 
 SCHEMA_VERSION = 1
 EMBEDDED_FILENAME = "KomaBubbles.json"
@@ -500,3 +503,183 @@ def merge_scan_pages(
     result["pages"] = merged_pages
     result["manually_edited"] = any(bool(p.get("edited")) for p in merged_pages.values())
     return result
+
+
+def _rotate_box_cw(
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    degrees_mod: int,
+) -> tuple[float, float, float, float]:
+    if degrees_mod == 90:
+        return (1.0 - y - h, x, h, w)
+    if degrees_mod == 180:
+        return (1.0 - x - w, 1.0 - y - h, w, h)
+    if degrees_mod == 270:
+        return (y, 1.0 - x - w, h, w)
+    return (x, y, w, h)
+
+
+def transform_bubbles_for_page(
+    bubbles: list[dict[str, Any]],
+    meta: PageGeometryMeta,
+) -> list[dict[str, Any]] | None:
+    """Project normalized bubbles through page crop/spread/rotation; return None if unprojectable."""
+    if meta.split_kind in ("panel_split", "webtoon_slice"):
+        return None
+
+    cx0, cy0, cx1, cy1 = meta.crop_box
+    cw = max(1e-6, cx1 - cx0)
+    ch = max(1e-6, cy1 - cy0)
+
+    projected: list[dict[str, Any]] = []
+    for raw in bubbles:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            x = float(raw["x"])
+            y = float(raw["y"])
+            w = float(raw["w"])
+            h = float(raw["h"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not all(math.isfinite(v) for v in (x, y, w, h)):
+            continue
+
+        nx0 = max(0.0, min(1.0, (x - cx0) / cw))
+        ny0 = max(0.0, min(1.0, (y - cy0) / ch))
+        nx1 = max(0.0, min(1.0, (x + w - cx0) / cw))
+        ny1 = max(0.0, min(1.0, (y + h - cy0) / ch))
+        if (nx1 - nx0) < 0.01 or (ny1 - ny0) < 0.01:
+            continue
+
+        if meta.split_kind == "spread_right":
+            nx0 = max(0.0, min(1.0, (nx0 - 0.5) * 2.0))
+            nx1 = max(0.0, min(1.0, (nx1 - 0.5) * 2.0))
+            if (nx1 - nx0) < 0.01:
+                continue
+        elif meta.split_kind == "spread_left":
+            nx0 = max(0.0, min(1.0, nx0 * 2.0))
+            nx1 = max(0.0, min(1.0, nx1 * 2.0))
+            if (nx1 - nx0) < 0.01:
+                continue
+
+        bx, by, bw, bh = nx0, ny0, nx1 - nx0, ny1 - ny0
+        if meta.rotated_cw_90:
+            bx, by, bw, bh = _rotate_box_cw(bx, by, bw, bh, 90)
+
+        updated = dict(raw)
+        updated["x"] = bx
+        updated["y"] = by
+        updated["w"] = bw
+        updated["h"] = bh
+        clamped = _clamp_bubble(updated)
+        if clamped is not None:
+            projected.append(clamped)
+
+    return projected
+
+
+def sync_chapter_bubbles_on_reorder(chapter_folder: Path, new_order: list[int]) -> None:
+    """Remap 1-indexed chapter bubbles.json page keys after a page reorder."""
+    path = Path(chapter_folder) / "bubbles.json"
+    if not path.exists():
+        return
+    data = load_bubble_map(path)
+    if data is None:
+        return
+
+    old_pages = data.get("pages", {})
+    new_pages: dict[str, dict[str, Any]] = {}
+    for new_idx, old_idx in enumerate(new_order):
+        old_key = str(old_idx + 1)
+        if old_key in old_pages:
+            new_pages[str(new_idx + 1)] = copy.deepcopy(old_pages[old_key])
+
+    data["pages"] = new_pages
+    data["source_pages"] = len(new_order)
+    data["manually_edited"] = any(bool(p.get("edited")) for p in new_pages.values())
+    data["updated_at"] = _utc_now_iso()
+    save_bubble_map_atomic(path, data)
+
+
+def sync_chapter_bubbles_on_delete(chapter_folder: Path, deleted_indices: set[int]) -> None:
+    """Shift 1-indexed chapter bubbles.json page keys and decrement source_pages after deletion."""
+    path = Path(chapter_folder) / "bubbles.json"
+    if not path.exists():
+        return
+    data = load_bubble_map(path)
+    if data is None:
+        return
+
+    old_pages = data.get("pages", {})
+    old_count = int(data.get("source_pages", 0))
+    max_key = max((int(k) for k in old_pages if k.isdigit()), default=0)
+    total_before = max(old_count, max_key)
+
+    new_pages: dict[str, dict[str, Any]] = {}
+    new_idx = 0
+    for old_idx in range(total_before):
+        if old_idx in deleted_indices:
+            continue
+        old_key = str(old_idx + 1)
+        if old_key in old_pages:
+            new_pages[str(new_idx + 1)] = copy.deepcopy(old_pages[old_key])
+        new_idx += 1
+
+    data["pages"] = new_pages
+    data["source_pages"] = new_idx
+    data["manually_edited"] = any(bool(p.get("edited")) for p in new_pages.values())
+    data["updated_at"] = _utc_now_iso()
+    save_bubble_map_atomic(path, data)
+
+
+def sync_chapter_bubbles_on_rotate(chapter_folder: Path, page_index: int, degrees: int) -> None:
+    """Rotate normalized bubbles clockwise on one chapter page (90/180/270 deg)."""
+    path = Path(chapter_folder) / "bubbles.json"
+    if not path.exists():
+        return
+    deg = degrees % 360
+    if deg not in (90, 180, 270):
+        return
+    data = load_bubble_map(path)
+    if data is None:
+        return
+
+    page_key = str(page_index + 1)
+    page = data.get("pages", {}).get(page_key)
+    if not isinstance(page, dict):
+        return
+
+    rotated_bubbles: list[dict[str, Any]] = []
+    for raw in page.get("bubbles", []):
+        if not isinstance(raw, dict):
+            continue
+        try:
+            x = float(raw["x"])
+            y = float(raw["y"])
+            w = float(raw["w"])
+            h = float(raw["h"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not all(math.isfinite(v) for v in (x, y, w, h)):
+            continue
+        nx, ny, nw, nh = _rotate_box_cw(x, y, w, h, deg)
+        updated = dict(raw)
+        updated["x"] = nx
+        updated["y"] = ny
+        updated["w"] = nw
+        updated["h"] = nh
+        clamped = _clamp_bubble(updated)
+        if clamped is not None:
+            rotated_bubbles.append(clamped)
+
+    page["bubbles"] = rotated_bubbles
+    if deg in (90, 270) and "w" in page and "h" in page:
+        page["w"], page["h"] = page["h"], page["w"]
+        if isinstance(page["w"], (int, float)) and isinstance(page["h"], (int, float)) and page["h"] > 0:
+            page["spread"] = (page["w"] / page["h"]) >= 1.25
+
+    data["updated_at"] = _utc_now_iso()
+    save_bubble_map_atomic(path, data)

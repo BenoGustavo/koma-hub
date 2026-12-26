@@ -6,6 +6,11 @@ from typing import Any
 from PIL import Image
 
 from komahub.db import Database
+from komahub.services.bubbles_core import (
+    sync_chapter_bubbles_on_delete,
+    sync_chapter_bubbles_on_reorder,
+    sync_chapter_bubbles_on_rotate,
+)
 from komahub.services.imaging import (
     is_blank_page,
     is_color_page,
@@ -93,6 +98,7 @@ def reorder_chapter_pages(db: Database, chapter_id: int, new_order: list[int]) -
 
     ordered = [images[i] for i in new_order]
     page_count, size_bytes = _renumber_images(folder, ordered)
+    sync_chapter_bubbles_on_reorder(folder, new_order)
     updated = db.update_chapter_stats(chapter_id, page_count, size_bytes)
     return {"chapter": updated, "page_count": page_count}
 
@@ -116,6 +122,7 @@ def delete_chapter_pages(db: Database, chapter_id: int, indices: list[int]) -> d
         images[i].unlink(missing_ok=True)
 
     page_count, size_bytes = _renumber_images(folder, remaining)
+    sync_chapter_bubbles_on_delete(folder, to_remove)
     updated = db.update_chapter_stats(chapter_id, page_count, size_bytes)
     return {"chapter": updated, "deleted_count": len(to_remove), "page_count": page_count}
 
@@ -139,6 +146,7 @@ def rotate_chapter_page(db: Database, chapter_id: int, page_index: int, degrees:
         save_kwargs = {"optimize": True} if fmt in ("PNG", "JPEG") else {"quality": 92}
         rotated.save(target, format=fmt, **save_kwargs)
 
+    sync_chapter_bubbles_on_rotate(folder, page_index, degrees)
     size_bytes = sum(p.stat().st_size for p in images)
     db.update_chapter_stats(chapter_id, len(images), size_bytes)
     return {"rotated": True, "page_index": page_index, "width": rotated.width, "height": rotated.height}
