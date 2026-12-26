@@ -267,26 +267,18 @@ def is_color_page(img: Image.Image, sat_threshold: int = 48, min_ratio: float = 
     """
     if img.mode == "L":
         return False
-    small = img.convert("RGB").resize((160, 220), Image.Resampling.BILINEAR)
-    hsv = small.convert("HSV").tobytes()
-    total = 160 * 220
-    colorful = 0
-    for i in range(0, len(hsv), 3):
-        s = hsv[i + 1]
-        v = hsv[i + 2]
-        if s >= sat_threshold and 28 <= v <= 242:
-            colorful += 1
-    return (colorful / total) >= min_ratio
+    hsv = img.convert("RGB").resize((160, 220), Image.Resampling.BILINEAR).convert("HSV")
+    s_mask = hsv.getchannel("S").point([255 if x >= sat_threshold else 0 for x in range(256)])
+    v_mask = hsv.getchannel("V").point([255 if 28 <= x <= 242 else 0 for x in range(256)])
+    colorful = ImageChops.darker(s_mask, v_mask).histogram()[255]
+    return (colorful / (160 * 220)) >= min_ratio
 
 
 def is_blank_page(img: Image.Image) -> bool:
     """Detect nearly empty all-white or all-black scanner sheets."""
-    small = img.convert("L").resize((120, 160), Image.Resampling.BILINEAR)
-    raw = small.tobytes()
-    total = len(raw)
-    white = sum(1 for px in raw if px >= 247)
-    black = sum(1 for px in raw if px <= 10)
-    return (white / total) >= 0.993 or (black / total) >= 0.993
+    hist = img.convert("L").resize((120, 160), Image.Resampling.BILINEAR).histogram()
+    total = 120 * 160
+    return (sum(hist[247:]) / total) >= 0.993 or (sum(hist[:11]) / total) >= 0.993
 
 
 def apply_auto_levels(img: Image.Image, black_clip_pct: float = 0.015, white_clip_pct: float = 0.02) -> Image.Image:
