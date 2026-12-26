@@ -19,6 +19,7 @@ from komahub.models import (
     ConnectorImportRequest,
     ConvertRequest,
     JobOut,
+    LocalImportRequest,
 )
 from komahub.services.bubbles import (
     BubbleDetectorBackend,
@@ -30,7 +31,7 @@ from komahub.services.bubbles import (
 )
 from komahub.services.converter import convert_and_export
 from komahub.services.imaging import make_cover_thumbnail
-from komahub.services.importer import import_archive_file, import_image_bytes_as_chapter
+from komahub.services.importer import import_archive_file, import_image_bytes_as_chapter, import_local_path
 
 
 def _utc_now() -> str:
@@ -598,6 +599,65 @@ class JobManager:
                 )
             except (JobCancelledError, ScanCancelledError):
                 self._update_job(job.id, status="cancelled", message="Cancelado pelo usuário.")
+            except Exception as exc:
+                self._update_job(job.id, status="failed", error=str(exc), message=f"Falha: {exc}")
+
+        self._executor.submit(runner)
+        return job
+
+    def submit_local_import(self, req: LocalImportRequest) -> JobOut:
+        """Enqueue a local disk import with live progress tracking."""
+        target = Path(req.path).expanduser().resolve()
+        if not target.exists():
+            raise FileNotFoundError(f"Caminho não encontrado: {target}")
+        job, cancel_ev = self._create_job(
+            "local_import",
+            f"Importar - {target.name}",
+            total_steps=100,
+        )
+
+        def runner() -> None:
+            if cancel_ev.is_set():
+                return
+            self._update_job(job.id, status="running", progress=1.0, message=f"Escaneando {target.name}...")
+            try:
+                def on_progress(done: int, total: int, msg: str) -> None:
+                    if cancel_ev.is_set():
+                        raise JobCancelledError()
+                    pct = round(max(1.0, min(98.0, (done / max(1, total)) * 98.0)), 1)
+                    self._update_job(job.id, current_step=done, total_steps=total, progress=pct, message=msg)
+
+                res = import_local_path(
+                    self.settings,
+                    self.db,
+                    req.path,
+                    series_id=req.series_id,
+                    series_title=req.series_title,
+                    chapter_number=req.chapter_number,
+                    volume=req.volume,
+                    language=req.language,
+                    reading_direction=req.reading_direction.value,
+                    progress_cb=on_progress,
+                )
+                if cancel_ev.is_set():
+                    raise JobCancelledError()
+                ser = res["series"]
+                chaps = res["chapters"]
+                self._update_job(
+                    job.id,
+                    status="completed",
+                    current_step=len(chaps),
+                    total_steps=max(1, len(chaps)),
+                    progress=100.0,
+                    message=f"Importado: {len(chaps)} capítulo(s) em \"{ser['title']}\".",
+                    result_meta={
+                        "series_id": int(ser["id"]),
+                        "series_title": ser["title"],
+                        "chapters_count": len(chaps),
+                    },
+                )
+            except JobCancelledError:
+                self._update_job(job.id, status="cancelled", message="Importação cancelada.")
             except Exception as exc:
                 self._update_job(job.id, status="failed", error=str(exc), message=f"Falha: {exc}")
 

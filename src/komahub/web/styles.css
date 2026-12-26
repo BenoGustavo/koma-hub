@@ -1409,6 +1409,45 @@ textarea.input { resize: vertical; }
   white-space: nowrap;
 }
 
+.inline-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+}
+
+.inline-progress.error {
+  border-color: var(--danger, #dc2626);
+  color: var(--danger, #dc2626);
+}
+
+.inline-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.progress-track {
+  overflow: hidden;
+  position: relative;
+}
+
+.progress-fill.indeterminate {
+  width: 38% !important;
+  position: relative;
+  animation: komahub-indeterminate 1.25s ease-in-out infinite;
+}
+
+@keyframes komahub-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+
 @media (max-width: 980px) {
   .modal-bubble-editor {
     width: 98vw;

@@ -288,7 +288,13 @@
       notify("Informe o caminho da pasta koreader/plugins.", "error");
       return;
     }
-    if (statusEl) statusEl.textContent = "Instalando plugin...";
+    if (statusEl) {
+      if (typeof window.renderInlineProgress === "function") {
+        window.renderInlineProgress(statusEl, "Instalando plugin no KOReader...", { indeterminate: true });
+      } else {
+        statusEl.textContent = "Instalando plugin...";
+      }
+    }
     try {
       const res = await window.api("/api/koreader/install-plugin", {
         method: "POST",
@@ -300,7 +306,13 @@
       notify("Plugin komabubbles.koplugin instalado!");
     } catch (err) {
       const msg = `Erro: ${err.message || "falha ao instalar"}`;
-      if (statusEl) statusEl.textContent = msg;
+      if (statusEl) {
+        if (typeof window.renderInlineProgress === "function") {
+          window.renderInlineProgress(statusEl, msg, { error: true });
+        } else {
+          statusEl.textContent = msg;
+        }
+      }
       notify(err.message || "Falha ao instalar plugin.", "error");
     }
   }
@@ -314,7 +326,11 @@
       notify("Informe a pasta com arquivos .cbz.", "error");
       return;
     }
-    listEl.innerHTML = `<p class="small muted">Listando arquivos CBZ...</p>`;
+    if (typeof window.renderInlineProgress === "function") {
+      window.renderInlineProgress(listEl, "Listando arquivos CBZ...", { indeterminate: true });
+    } else {
+      listEl.innerHTML = `<p class="small muted">Listando arquivos CBZ...</p>`;
+    }
     try {
       const res = await window.api(`/api/bubbles/cbz/list?dir=${encodeURIComponent(dir)}`);
       const items = Array.isArray(res.items) ? res.items : [];
@@ -354,10 +370,16 @@
   async function scanCbzFolder() {
     const dirInput = document.getElementById("bubbles-cbz-dir");
     const modeSel = document.getElementById("bubbles-cbz-scan-mode");
+    const listEl = document.getElementById("bubbles-cbz-list");
+    const scanBtn = document.getElementById("btn-scan-bubbles-dir");
     const dir = dirInput ? dirInput.value.trim() : "";
     if (!dir) {
       notify("Informe a pasta com arquivos .cbz para escanear.", "error");
       return;
+    }
+    if (scanBtn) scanBtn.disabled = true;
+    if (listEl && typeof window.renderInlineProgress === "function") {
+      window.renderInlineProgress(listEl, "Iniciando varredura de balões na GPU...", { pct: 2 });
     }
     try {
       const job = await window.api("/api/bubbles/scan/cbz", {
@@ -371,11 +393,28 @@
           include_free_text: getFreeTextPref(),
         }),
       });
-      notify(`Varredura enfileirada: ${job.title}`);
+      notify(`Varredura iniciada: ${job.title}`);
       if (typeof window.loadJobs === "function") await window.loadJobs();
       if (typeof window.startJobPolling === "function") window.startJobPolling();
+      if (listEl && typeof window.pollJobUntilDone === "function") {
+        await window.pollJobUntilDone(job.id, (cur) => {
+          const pct = Number.isFinite(Number(cur.progress)) ? Number(cur.progress) : null;
+          if (typeof window.renderInlineProgress === "function") {
+            window.renderInlineProgress(listEl, cur.message || "Detectando balões...", {
+              pct: pct && pct > 0 ? pct : null,
+              indeterminate: !pct || pct <= 0,
+            });
+          }
+        });
+        await refreshCbzFolderList();
+      }
     } catch (err) {
+      if (listEl && typeof window.renderInlineProgress === "function") {
+        window.renderInlineProgress(listEl, `Erro: ${err.message || "falha na varredura"}`, { error: true });
+      }
       notify(err.message || "Falha ao iniciar varredura.", "error");
+    } finally {
+      if (scanBtn) scanBtn.disabled = false;
     }
   }
 

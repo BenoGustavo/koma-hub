@@ -2284,6 +2284,56 @@ def test_native_path_picker_endpoint_security_lock_and_ui_buttons(tmp_path: Path
         assert r_lan.status_code == 403
 
 
+def test_async_local_import_job_reports_progress_and_ui_has_progress_bars(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+
+    src_series = tmp_path / "Minha Serie"
+    src_series.mkdir()
+    _make_cbz(src_series / "Vol 01.cbz", n_pages=2)
+    _make_cbz(src_series / "Vol 02.cbz", n_pages=3)
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        # UNC rejected
+        r_unc = client.post("/api/import/local/async", json={"path": r"\\evil\share\a.cbz"})
+        assert r_unc.status_code in (400, 403)
+
+        # Missing path returns 404
+        r_404 = client.post("/api/import/local/async", json={"path": str(tmp_path / "nao_existe")})
+        assert r_404.status_code == 404
+
+        # Valid folder queues async job and completes with real result_meta
+        r_job = client.post("/api/import/local/async", json={"path": str(src_series)})
+        assert r_job.status_code == 202
+        job_id = r_job.json()["id"]
+
+        final_job = None
+        for _ in range(80):
+            cur = client.get(f"/api/jobs/{job_id}").json()
+            if cur["status"] in ("completed", "failed", "cancelled"):
+                final_job = cur
+                break
+            time.sleep(0.05)
+
+        assert final_job is not None
+        assert final_job["status"] == "completed", final_job
+        assert final_job["progress"] == 100.0
+        assert final_job["result_meta"]["chapters_count"] == 2
+        assert final_job["result_meta"]["series_id"] >= 1
+
+        # UI assets include progress bar helper, async import endpoint, and indeterminate CSS
+        app_js = client.get("/static/app.js").text
+        styles_css = client.get("/static/styles.css").text
+        assert "function renderInlineProgress(" in app_js
+        assert "/api/import/local/async" in app_js
+        assert "uploadFormWithProgress(" in app_js
+        assert ".progress-fill.indeterminate" in styles_css
+
+
+
 
 
 

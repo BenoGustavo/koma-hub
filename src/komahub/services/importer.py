@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from xml.etree import ElementTree as ET
 
 from komahub.config import Settings
@@ -497,6 +497,7 @@ def import_archive_file(
     source_name: str = "local",
     language: str = "pt-BR",
     reading_direction: str = "rtl",
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Import a .cbz, .zip, .epub, .pdf, .cb7, or .cbr file by extracting its pages in reading order."""
     suffix = archive_path.suffix.lower()
@@ -552,7 +553,9 @@ def import_archive_file(
     has_embedded_bubbles = raw_bubbles is not None
 
     with zipfile.ZipFile(archive_path, "r") as zf:
-        for info in zf.infolist():
+        infos = zf.infolist()
+        total_entries = max(1, len(infos))
+        for idx, info in enumerate(infos, start=1):
             if info.is_dir() or (info.flag_bits & 0x1):
                 continue
             name = info.filename
@@ -563,9 +566,14 @@ def import_archive_file(
                 meta = parse_comic_info_bytes(zf.read(info))
             elif (ext in MUPDF_CBZ_EXTENSIONS) if has_embedded_bubbles else is_image_file(name):
                 extracted.append((name, zf.read(info)))
+            if progress_cb and (idx == 1 or idx % 8 == 0 or idx == total_entries):
+                progress_cb(idx, total_entries + 2, f"Extraindo {archive_path.name} ({idx}/{total_entries})...")
 
     if not extracted:
         raise ValueError(f"Nenhuma imagem encontrada dentro de {archive_path.name}.")
+
+    if progress_cb:
+        progress_cb(total_entries + 1, total_entries + 2, f"Salvando {archive_path.name} ({len(extracted)} páginas)...")
 
     embedded_bubbles = (
         validate_bubble_map(raw_bubbles, expected_pages=len(extracted))
@@ -621,6 +629,7 @@ def import_local_path(
     volume: str | None = None,
     language: str = "pt-BR",
     reading_direction: str = "rtl",
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Import a local CBZ/ZIP/EPUB/PDF file, a single folder of PNGs, or a series folder containing chapter subfolders/archives."""
     target = Path(raw_path).expanduser().resolve()
@@ -631,6 +640,8 @@ def import_local_path(
     final_series: dict[str, Any] | None = None
 
     if target.is_file():
+        if progress_cb:
+            progress_cb(0, 100, f"Abrindo {target.name}...")
         series, chapter = import_archive_file(
             settings,
             db,
@@ -642,11 +653,16 @@ def import_local_path(
             source_name="local",
             language=language,
             reading_direction=reading_direction,
+            progress_cb=progress_cb,
         )
+        if progress_cb:
+            progress_cb(100, 100, f"Importado: {target.name}")
         return {"series": series, "chapters": [chapter]}
 
     direct_images = list_sorted_images(target)
     if direct_images:
+        if progress_cb:
+            progress_cb(1, 3, f"Copiando {len(direct_images)} páginas de {target.name}...")
         has_ch_hint = bool(_EXPLICIT_CHAPTER_RE.search(target.name) or _EXPLICIT_VOL_RE.search(target.name))
         resolved_title = series_title or (target.parent.name if series_id is None and has_ch_hint else target.name)
         resolved_num = chapter_number or infer_chapter_number(target.name, fallback="1", series_title=resolved_title)
@@ -661,6 +677,8 @@ def import_local_path(
         )
         dest_dir = _allocate_chapter_dir(settings, int(series["id"]), f"ch_{resolved_num}")
         page_count, size_bytes = _copy_images_to_chapter_dir(direct_images, dest_dir)
+        if progress_cb:
+            progress_cb(2, 3, f"Registrando capítulo {resolved_num}...")
         chapter = db.create_chapter(
             series_id=int(series["id"]),
             number=resolved_num,
@@ -672,6 +690,8 @@ def import_local_path(
             source_name="local",
         )
         _ensure_cover_from_chapter(settings, db, series, dest_dir)
+        if progress_cb:
+            progress_cb(3, 3, f"Importado: {target.name}")
         return {"series": db.get_series(int(series["id"])) or series, "chapters": [chapter]}
 
     resolved_series_title = series_title or target.name
@@ -686,12 +706,25 @@ def import_local_path(
     final_series = series
 
     children = sorted(target.iterdir(), key=natural_sort_key)
-    seq = 1
+    candidates: list[tuple[str, Path, list[Path] | None]] = []
     for child in children:
         if child.is_dir():
             sub_images = list_sorted_images(child)
-            if not sub_images:
-                continue
+            if sub_images:
+                candidates.append(("dir", child, sub_images))
+        elif child.is_file() and child.suffix.lower() in ARCHIVE_EXTENSIONS:
+            candidates.append(("archive", child, None))
+
+    total_items = len(candidates)
+    seq = 1
+    for item_idx, (kind, child, sub_images) in enumerate(candidates, start=1):
+        if progress_cb:
+            progress_cb(
+                item_idx - 1,
+                max(1, total_items),
+                f"Importando {child.name} ({item_idx}/{total_items})...",
+            )
+        if kind == "dir" and sub_images:
             num = infer_chapter_number(child.name, fallback=str(seq), series_title=series["title"])
             vol = volume or infer_volume_number(child.name)
             dest_dir = _allocate_chapter_dir(settings, int(series["id"]), f"ch_{num}")
@@ -710,7 +743,7 @@ def import_local_path(
             series = db.get_series(int(series["id"])) or series
             imported_chapters.append(ch)
             seq += 1
-        elif child.is_file() and child.suffix.lower() in ARCHIVE_EXTENSIONS:
+        elif kind == "archive":
             series, ch = import_archive_file(
                 settings,
                 db,
@@ -725,6 +758,12 @@ def import_local_path(
             )
             imported_chapters.append(ch)
             seq += 1
+        if progress_cb:
+            progress_cb(
+                item_idx,
+                max(1, total_items),
+                f"Importado {child.name} ({item_idx}/{total_items})",
+            )
 
     if not imported_chapters:
         raise ValueError(f"Nenhuma imagem ou arquivo CBZ/ZIP/EPUB/PDF encontrado em {target}.")

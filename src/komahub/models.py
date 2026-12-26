@@ -301,6 +301,7 @@ class JobOut(BaseModel):
     total_steps: int = 0
     message: str = ""
     result_export_ids: list[int] = Field(default_factory=list)
+    result_meta: dict[str, Any] = Field(default_factory=dict)
     error: str = ""
     created_at: str
     updated_at: str

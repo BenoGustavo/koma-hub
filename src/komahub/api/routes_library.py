@@ -27,6 +27,7 @@ from komahub.models import (
     WatchAutomationStatusOut,
     WatchScanRequest,
 )
+from komahub.api.routes_bubbles import reject_unc
 from komahub.api.routes_collections import resolve_profile_id
 from komahub.services.health import inspect_series_health
 from komahub.services.imaging import is_image_file, list_sorted_images
@@ -283,6 +284,17 @@ def import_from_local_path(request: Request, payload: LocalImportRequest):
             language=payload.language,
             reading_direction=payload.reading_direction.value,
         )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/import/local/async", status_code=202)
+def enqueue_local_import(request: Request, payload: LocalImportRequest):
+    reject_unc(payload.path)
+    try:
+        return request.app.state.jobs.submit_local_import(payload)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

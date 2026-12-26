@@ -111,6 +111,61 @@ function toast(msg, kind = "ok") {
   setTimeout(() => el.remove(), 4000);
 }
 
+function renderInlineProgress(el, message, opts = {}) {
+  if (!el) return;
+  if (opts.clear) {
+    el.innerHTML = "";
+    return;
+  }
+  const hasPct = typeof opts.pct === "number" && Number.isFinite(opts.pct);
+  const clamped = hasPct ? Math.max(0, Math.min(100, Math.round(opts.pct))) : 0;
+  const indeterminate = opts.indeterminate ?? !hasPct;
+  const pctLabel = hasPct ? `<span class="tabular accent-text"><strong>${clamped}%</strong></span>` : "";
+  const cls = opts.error ? "inline-progress error" : "inline-progress";
+  const barHtml = opts.error
+    ? ""
+    : `<div class="progress-track"><div class="progress-fill${indeterminate ? " indeterminate" : ""}" style="width:${indeterminate ? 38 : clamped}%"></div></div>`;
+  el.innerHTML = `<div class="${cls}"><div class="inline-progress-head"><span>${esc(message)}</span>${pctLabel}</div>${barHtml}</div>`;
+}
+
+async function pollJobUntilDone(jobId, onTick) {
+  while (true) {
+    const job = await api(`/api/jobs/${encodeURIComponent(jobId)}`);
+    if (typeof onTick === "function") onTick(job);
+    if (job.status === "completed") return job;
+    if (job.status === "failed") throw new Error(job.error || job.message || "Falha ao executar tarefa.");
+    if (job.status === "cancelled") throw new Error("Operação cancelada.");
+    await new Promise((r) => setTimeout(r, 350));
+  }
+}
+
+function uploadFormWithProgress(url, formData, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url, true);
+    xhr.setRequestHeader("X-KomaHub-Profile", String(state.activeProfileId || 1));
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && typeof onProgress === "function") {
+        onProgress(ev.loaded, ev.total);
+      }
+    };
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data ?? xhr.responseText);
+      } else {
+        const detail = data && data.detail
+          ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail))
+          : (xhr.statusText || `Erro HTTP ${xhr.status}`);
+        reject(new Error(detail));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Erro de rede ao enviar arquivos."));
+    xhr.send(formData);
+  });
+}
+
 async function api(url, opts = {}) {
   const headers = new Headers(opts.headers || {});
   headers.set("X-KomaHub-Profile", String(state.activeProfileId || 1));
@@ -1735,6 +1790,11 @@ $("#library-search").addEventListener("input", (e) => {
 // ---- Watch Folder Scan ----
 
 async function triggerWatchScan(targetStatusEl = null) {
+  const scanBtn = $("#btn-watch-scan-panel");
+  const topScanBtn = $("#btn-scan-watch");
+  if (scanBtn) scanBtn.disabled = true;
+  if (topScanBtn) topScanBtn.disabled = true;
+  if (targetStatusEl) renderInlineProgress(targetStatusEl, "Escaneando pasta monitorada...", { indeterminate: true });
   try {
     const res = await api("/api/watch/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const jobNote = res.triggered_job_ids?.length ? ` • ${res.triggered_job_ids.length} conversão(ões) iniciada(s)` : "";
@@ -1746,7 +1806,10 @@ async function triggerWatchScan(targetStatusEl = null) {
     loadWatchAutomation();
   } catch (err) {
     toast(err.message, "error");
-    if (targetStatusEl) targetStatusEl.textContent = `Erro: ${err.message}`;
+    if (targetStatusEl) renderInlineProgress(targetStatusEl, `Erro: ${err.message}`, { error: true });
+  } finally {
+    if (scanBtn) scanBtn.disabled = false;
+    if (topScanBtn) topScanBtn.disabled = false;
   }
 }
 
@@ -1877,6 +1940,8 @@ $("#imp-files").addEventListener("change", (e) => {
 $("#btn-submit-upload").addEventListener("click", async () => {
   const files = $("#imp-files").files;
   if (!files.length) { toast("Selecione pelo menos um arquivo.", "error"); return; }
+  const btn = $("#btn-submit-upload");
+  const statusEl = $("#import-status");
   const fd = new FormData();
   for (const f of files) fd.append("files", f);
   const sid = $("#imp-series-select").value;
@@ -1887,26 +1952,40 @@ $("#btn-submit-upload").addEventListener("click", async () => {
   fd.append("language", state.prefs.default_language || "pt-BR");
   fd.append("reading_direction", state.prefs.default_reading_direction || "rtl");
 
-  $("#import-status").textContent = "Importando arquivos...";
+  btn.disabled = true;
+  renderInlineProgress(statusEl, "Enviando arquivos...", { pct: 2 });
   try {
-    const res = await api("/api/import/upload", { method: "POST", body: fd });
+    const res = await uploadFormWithProgress("/api/import/upload", fd, (loaded, total) => {
+      const uploadPct = Math.round((loaded / Math.max(1, total)) * 85);
+      if (uploadPct >= 85) {
+        renderInlineProgress(statusEl, "Processando e salvando capítulos...", { indeterminate: true });
+      } else {
+        renderInlineProgress(statusEl, `Enviando arquivos (${formatBytes(loaded)} / ${formatBytes(total)})...`, { pct: uploadPct });
+      }
+    });
+    renderInlineProgress(statusEl, "Concluído!", { pct: 100 });
     toast(`Importado: ${res.chapters.length} capítulo(s) em "${res.series.title}"`);
     closeModal("modal-import");
     await Promise.all([loadLibrary(), loadDashboard()]);
     openSeriesDetail(res.series.id);
   } catch (err) {
-    $("#import-status").textContent = `Erro: ${err.message}`;
+    renderInlineProgress(statusEl, `Erro: ${err.message}`, { error: true });
     toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
   }
 });
 
 $("#btn-submit-local").addEventListener("click", async () => {
   const path = $("#imp-local-path").value.trim();
   if (!path) { toast("Informe um caminho local.", "error"); return; }
-  $("#import-status").textContent = "Escaneando e importando do disco...";
+  const btn = $("#btn-submit-local");
+  const statusEl = $("#import-status");
+  btn.disabled = true;
+  renderInlineProgress(statusEl, "Escaneando e importando do disco...", { pct: 2 });
   try {
     const sid = $("#imp-series-select").value;
-    const res = await api("/api/import/local", {
+    const job = await api("/api/import/local/async", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1919,13 +1998,25 @@ $("#btn-submit-local").addEventListener("click", async () => {
         reading_direction: state.prefs.default_reading_direction || "rtl",
       }),
     });
-    toast(`Importado: ${res.chapters.length} capítulo(s) em "${res.series.title}"`);
+    startJobPolling();
+    const doneJob = await pollJobUntilDone(job.id, (cur) => {
+      const pct = Number.isFinite(Number(cur.progress)) ? Number(cur.progress) : null;
+      renderInlineProgress(statusEl, cur.message || "Importando do disco...", {
+        pct: pct && pct > 0 ? pct : null,
+        indeterminate: !pct || pct <= 0,
+      });
+    });
+    const meta = doneJob.result_meta || {};
+    renderInlineProgress(statusEl, doneJob.message || "Importação concluída!", { pct: 100 });
+    toast(doneJob.message || "Importado com sucesso!");
     closeModal("modal-import");
-    await Promise.all([loadLibrary(), loadDashboard()]);
-    openSeriesDetail(res.series.id);
+    await Promise.all([loadLibrary(), loadDashboard(), loadJobs()]);
+    if (meta.series_id) openSeriesDetail(meta.series_id);
   } catch (err) {
-    $("#import-status").textContent = `Erro: ${err.message}`;
+    renderInlineProgress(statusEl, `Erro: ${err.message}`, { error: true });
     toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
   }
 });
 
