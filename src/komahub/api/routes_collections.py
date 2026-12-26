@@ -6,6 +6,7 @@ import platform
 import re
 import shutil
 import sqlite3
+import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -237,9 +238,17 @@ async def upload_series_cover(request: Request, series_id: int, file: UploadFile
     db = request.app.state.db
     if not db.get_series(series_id):
         raise HTTPException(status_code=404, detail="Série não encontrada.")
-    tmp = settings.tmp_dir / f"custom_cover_{series_id}.img"
-    tmp.write_bytes(await file.read())
+    tmp: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile(
+            dir=settings.tmp_dir,
+            prefix=f"custom_cover_{series_id}_",
+            suffix=".img",
+            delete=False,
+        ) as tf:
+            tmp = Path(tf.name)
+            while chunk := await file.read(1024 * 1024):
+                tf.write(chunk)
         dest = settings.covers_dir / f"series_{series_id}.jpg"
         make_cover_thumbnail(tmp, dest)
         updated = db.update_series(series_id, cover_path=str(dest))
@@ -247,7 +256,8 @@ async def upload_series_cover(request: Request, series_id: int, file: UploadFile
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Imagem de capa inválida: {exc}") from exc
     finally:
-        tmp.unlink(missing_ok=True)
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 @router.post("/series/{series_id}/cover/from-page")
@@ -312,17 +322,22 @@ def export_library_backup(request: Request):
         "export_targets": db.list_export_targets(),
     }
 
-    # Create a consistent online SQLite backup into temp file
-    tmp_db = settings.tmp_dir / "backup_komahub.db"
-    with db.connect() as src_conn:
-        dst_conn = sqlite3.connect(str(tmp_db))
-        try:
-            src_conn.backup(dst_conn)
-        finally:
-            dst_conn.close()
-
+    # Create a consistent online SQLite backup into an isolated temp file
+    with tempfile.NamedTemporaryFile(
+        dir=settings.tmp_dir,
+        prefix="backup_komahub_",
+        suffix=".db",
+        delete=False,
+    ) as tf:
+        tmp_db = Path(tf.name)
     buf = io.BytesIO()
     try:
+        with db.connect() as src_conn:
+            dst_conn = sqlite3.connect(str(tmp_db))
+            try:
+                src_conn.backup(dst_conn)
+            finally:
+                dst_conn.close()
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.write(tmp_db, arcname="komahub.db")
             zf.writestr("metadata_snapshot.json", json.dumps(snapshot, ensure_ascii=False, indent=2))

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -121,9 +122,16 @@ async def import_from_connector(request: Request, payload: ConnectorImportReques
                     r.raise_for_status()
                     raw_bytes = r.content
                 suffix = Path(dl.archive_filename).suffix.lower() or ".cbz"
-                tmp_arch = settings.tmp_dir / f"plugin_{conn.manifest.id}_{abs(hash(ch_item.chapter_id))}{suffix}"
-                tmp_arch.write_bytes(raw_bytes or b"")
+                tmp_arch: Path | None = None
                 try:
+                    with tempfile.NamedTemporaryFile(
+                        dir=settings.tmp_dir,
+                        prefix=f"plugin_{conn.manifest.id}_",
+                        suffix=suffix,
+                        delete=False,
+                    ) as tf:
+                        tmp_arch = Path(tf.name)
+                        tf.write(raw_bytes or b"")
                     ser, chap = import_archive_file(
                         settings,
                         db,
@@ -137,7 +145,8 @@ async def import_from_connector(request: Request, payload: ConnectorImportReques
                         language=payload.language,
                     )
                 finally:
-                    tmp_arch.unlink(missing_ok=True)
+                    if tmp_arch is not None:
+                        tmp_arch.unlink(missing_ok=True)
             elif dl.pages:
                 images_payload: list[tuple[str, bytes]] = []
                 for page in dl.pages:
@@ -183,12 +192,22 @@ async def import_from_connector(request: Request, payload: ConnectorImportReques
                 try:
                     r = await client.get(payload.cover_url)
                     if r.status_code == 200:
-                        tmp_c = settings.tmp_dir / f"plugin_cover_{final_series['id']}.img"
-                        tmp_c.write_bytes(r.content)
-                        dest = settings.covers_dir / f"series_{final_series['id']}.jpg"
-                        make_cover_thumbnail(tmp_c, dest)
-                        tmp_c.unlink(missing_ok=True)
-                        updates["cover_path"] = str(dest)
+                        tmp_c: Path | None = None
+                        try:
+                            with tempfile.NamedTemporaryFile(
+                                dir=settings.tmp_dir,
+                                prefix=f"plugin_cover_{final_series['id']}_",
+                                suffix=".img",
+                                delete=False,
+                            ) as tf:
+                                tmp_c = Path(tf.name)
+                                tf.write(r.content)
+                            dest = settings.covers_dir / f"series_{final_series['id']}.jpg"
+                            make_cover_thumbnail(tmp_c, dest)
+                            updates["cover_path"] = str(dest)
+                        finally:
+                            if tmp_c is not None:
+                                tmp_c.unlink(missing_ok=True)
                 except Exception:
                     pass
             if updates:

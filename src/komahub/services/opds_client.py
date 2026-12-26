@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
@@ -238,9 +239,16 @@ async def import_from_opds(
     elif "zip" in ctype or req.download_url.lower().endswith(".zip"):
         ext = ".zip"
 
-    tmp_file = settings.tmp_dir / f"opds_import_{abs(hash(req.download_url))}{ext}"
-    tmp_file.write_bytes(content)
+    tmp_file: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile(
+            dir=settings.tmp_dir,
+            prefix="opds_import_",
+            suffix=ext,
+            delete=False,
+        ) as tf:
+            tmp_file = Path(tf.name)
+            tf.write(content)
         series, chapter = import_archive_file(
             settings,
             db,
@@ -258,4 +266,5 @@ async def import_from_opds(
             series = db.update_series(int(series["id"]), description=req.summary) or series
         return {"series": series, "chapter": chapter}
     finally:
-        tmp_file.unlink(missing_ok=True)
+        if tmp_file is not None:
+            tmp_file.unlink(missing_ok=True)

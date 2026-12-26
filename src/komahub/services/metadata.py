@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import re
+import tempfile
 from pathlib import Path
 
 import httpx
@@ -122,12 +123,22 @@ async def apply_metadata_to_series(
             async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
                 r = await client.get(req.cover_url)
                 r.raise_for_status()
-                tmp_cover = settings.tmp_dir / f"cover_dl_{series_id}.img"
-                tmp_cover.write_bytes(r.content)
-                dest = settings.covers_dir / f"series_{series_id}.jpg"
-                make_cover_thumbnail(tmp_cover, dest)
-                tmp_cover.unlink(missing_ok=True)
-                cover_path = str(dest)
+                tmp_cover: Path | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        dir=settings.tmp_dir,
+                        prefix=f"cover_dl_{series_id}_",
+                        suffix=".img",
+                        delete=False,
+                    ) as tf:
+                        tmp_cover = Path(tf.name)
+                        tf.write(r.content)
+                    dest = settings.covers_dir / f"series_{series_id}.jpg"
+                    make_cover_thumbnail(tmp_cover, dest)
+                    cover_path = str(dest)
+                finally:
+                    if tmp_cover is not None:
+                        tmp_cover.unlink(missing_ok=True)
         except Exception:
             cover_path = None
 
