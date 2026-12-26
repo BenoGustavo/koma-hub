@@ -632,6 +632,24 @@ def scan_cbz_file(
     }
 
 
+def discover_cbz_files(root_dir: Path) -> list[Path]:
+    """Recursively list safe `.cbz` files under `root_dir`, skipping symlink escapes."""
+    root_resolved = root_dir.resolve()
+    cbz_files: list[Path] = []
+    for p in root_dir.rglob("*"):
+        if p.suffix.lower() != ".cbz":
+            continue
+        try:
+            resolved = p.resolve()
+            if not resolved.is_relative_to(root_resolved) or not resolved.is_file():
+                continue
+        except OSError:
+            continue
+        cbz_files.append(p)
+    cbz_files.sort(key=lambda p: mupdf_natcasecmp_key(str(p)))
+    return cbz_files
+
+
 def scan_cbz_path(
     target: Path,
     *,
@@ -673,19 +691,7 @@ def scan_cbz_path(
         raise FileNotFoundError(f"Target path is neither file nor directory: '{path}'")
 
     mode = _validate_scan_mode(scan_mode or "missing_only")
-    root_resolved = path.resolve()
-    cbz_files: list[Path] = []
-    for p in path.rglob("*"):
-        if p.suffix.lower() != ".cbz":
-            continue
-        try:
-            resolved = p.resolve()
-            if not resolved.is_relative_to(root_resolved) or not resolved.is_file():
-                continue
-        except OSError:
-            continue
-        cbz_files.append(p)
-    cbz_files.sort(key=lambda p: mupdf_natcasecmp_key(str(p)))
+    cbz_files = discover_cbz_files(path)
     total_files = len(cbz_files)
     results: list[dict[str, Any]] = []
     scanned_files = 0

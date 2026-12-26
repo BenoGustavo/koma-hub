@@ -25,6 +25,7 @@ from komahub.models import (
 )
 from komahub.services.bubbles import (
     detect_page_bubbles,
+    discover_cbz_files,
     get_bubble_ai_status,
     get_default_backend,
 )
@@ -479,19 +480,7 @@ def detect_single_page_route(request: Request, payload: BubbleDetectPageRequest)
 def list_cbz_bubbles_route(request: Request, dir: str = Query(...)):
     settings, db = _ctx(request)
     target_dir = validate_local_path(dir, request, settings, db, expect_dir=True)
-    root_resolved = target_dir.resolve()
-    cbz_files: list[Path] = []
-    for p in target_dir.iterdir():
-        if p.suffix.lower() != ".cbz":
-            continue
-        try:
-            resolved = p.resolve()
-            if not resolved.is_relative_to(root_resolved) or not resolved.is_file():
-                continue
-        except OSError:
-            continue
-        cbz_files.append(p)
-    cbz_files.sort(key=lambda p: mupdf_natcasecmp_key(p.name))
+    cbz_files = discover_cbz_files(target_dir)
     items: list[dict[str, Any]] = []
     for cbz_file in cbz_files:
         with path_lock(cbz_file):
