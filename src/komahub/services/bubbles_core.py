@@ -38,20 +38,20 @@ def _clamp_bubble(raw: Any) -> dict[str, Any] | None:
     if not all(math.isfinite(v) for v in (x, y, w, h, conf)):
         return None
 
-    x0 = max(0.0, min(1.0, x))
-    y0 = max(0.0, min(1.0, y))
-    x1 = max(0.0, min(1.0, x + w))
-    y1 = max(0.0, min(1.0, y + h))
-    nw = x1 - x0
-    nh = y1 - y0
+    x0 = round(max(0.0, min(1.0, x)), 6)
+    y0 = round(max(0.0, min(1.0, y)), 6)
+    x1 = round(max(0.0, min(1.0, x + w)), 6)
+    y1 = round(max(0.0, min(1.0, y + h)), 6)
+    nw = round(x1 - x0, 6)
+    nh = round(y1 - y0, 6)
     if nw <= 0.0 or nh <= 0.0:
         return None
 
     cleaned = dict(raw)
-    cleaned["x"] = round(x0, 6)
-    cleaned["y"] = round(y0, 6)
-    cleaned["w"] = round(nw, 6)
-    cleaned["h"] = round(nh, 6)
+    cleaned["x"] = x0
+    cleaned["y"] = y0
+    cleaned["w"] = nw
+    cleaned["h"] = nh
     cleaned["kind"] = str(raw.get("kind") or "bubble")
     cleaned["conf"] = round(max(0.0, min(1.0, conf)), 6)
     return cleaned

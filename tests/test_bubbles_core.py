@@ -245,3 +245,29 @@ def test_filter_free_text_vertical_stack_and_missing_only(tmp_path: Path):
     cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
     cfg.ensure_directories()
     assert cfg.models_dir.is_dir()
+
+
+def test_clamp_bubble_drops_sub_rounding_zero_boxes_and_bounds_edge_sum():
+    # Sub-1e-6 dimensions must be dropped after rounding (no ZeroDivisionError on text_free aspect ratio)
+    raw = [
+        {"x": 0.1, "y": 0.1, "w": 0.1, "h": 2e-7, "kind": "text_free", "conf": 0.95},
+        {"x": 0.2, "y": 0.2, "w": 2e-7, "h": 0.1, "kind": "bubble", "conf": 0.95},
+        # Raw x and w would independently round up so x + w == 1.000001
+        {"x": 0.1000006, "y": 0.2000006, "w": 0.8999996, "h": 0.7999996, "kind": "bubble", "conf": 0.90},
+    ]
+    out = filter_and_deduplicate_detections(raw, include_free_text=True)
+    assert len(out) == 1
+    assert out[0]["x"] + out[0]["w"] <= 1.0
+    assert out[0]["y"] + out[0]["h"] <= 1.0
+
+    # validate_bubble_map enforces the same post-rounding positive invariant
+    bmap = make_empty_bubble_map(source_pages=1)
+    bmap["pages"]["1"] = {"w": 100, "h": 140, "spread": False, "edited": False, "bubbles": raw}
+    validated = validate_bubble_map(bmap, expected_pages=1)
+    assert validated is not None
+    bubbles = validated["pages"]["1"]["bubbles"]
+    assert len(bubbles) == 1
+    assert bubbles[0]["w"] > 0.0 and bubbles[0]["h"] > 0.0
+    assert bubbles[0]["x"] + bubbles[0]["w"] <= 1.0
+    assert bubbles[0]["y"] + bubbles[0]["h"] <= 1.0
+
