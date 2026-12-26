@@ -81,7 +81,6 @@ class ProcessedPage:
     height: int
     chapter_label: str
     is_chapter_start: bool
-    pil_image: Image.Image | None = None
     est_bytes: int = 0
     bubbles_page: dict[str, Any] | None = None
 
@@ -371,23 +370,22 @@ def _write_pdf(
     title: str,
     author: str,
 ) -> None:
-    pil_images = [p.pil_image for p in pages if p.pil_image is not None]
-    if not pil_images:
+    import pymupdf
+
+    valid_pages = [p for p in pages if p.data]
+    if not valid_pages:
         raise ValueError("Nenhuma imagem para gerar PDF.")
-    pdf_frames = [
-        im.convert("L") if im.mode == "P" else (im if im.mode in ("RGB", "L") else im.convert("RGB"))
-        for im in pil_images
-    ]
-    first, rest = pdf_frames[0], pdf_frames[1:]
-    first.save(
-        out_path,
-        format="PDF",
-        resolution=150.0,
-        save_all=True,
-        append_images=rest,
-        title=title,
-        author=author,
-    )
+    doc = pymupdf.open()
+    try:
+        for p in valid_pages:
+            w_pt = max(1.0, p.width * 72.0 / 150.0)
+            h_pt = max(1.0, p.height * 72.0 / 150.0)
+            page = doc.new_page(width=w_pt, height=h_pt)
+            page.insert_image(page.rect, stream=p.data)
+        doc.set_metadata({"title": title, "author": author})
+        doc.save(str(out_path), deflate=True)
+    finally:
+        doc.close()
 
 
 def _partition_pages_by_max_size(
@@ -564,36 +562,25 @@ def convert_and_export(
                 if cov_variants:
                     cov_img = cov_variants[0]
                     cov_label = f"Capa — Vol. {req.volume}"
-                    if req.output_format == OutputFormat.PDF:
-                        processed_pages.append(
-                            ProcessedPage(
-                                index=page_idx,
-                                data=b"",
-                                ext="pdf",
-                                mime="application/pdf",
-                                width=cov_img.width,
-                                height=cov_img.height,
-                                chapter_label=cov_label,
-                                is_chapter_start=True,
-                                pil_image=cov_img,
-                                est_bytes=max(4096, (cov_img.width * cov_img.height) // 3),
-                            )
+                    cov_encoding = (
+                        ImageEncoding.PNG
+                        if req.output_format == OutputFormat.PDF and image_encoding == ImageEncoding.PNG
+                        else (ImageEncoding.JPEG if req.output_format == OutputFormat.PDF else image_encoding)
+                    )
+                    cdata, cext, cmime = encode_image(cov_img, cov_encoding, quality=quality)
+                    processed_pages.append(
+                        ProcessedPage(
+                            index=page_idx,
+                            data=cdata,
+                            ext=cext,
+                            mime=cmime,
+                            width=cov_img.width,
+                            height=cov_img.height,
+                            chapter_label=cov_label,
+                            is_chapter_start=True,
+                            est_bytes=len(cdata),
                         )
-                    else:
-                        cdata, cext, cmime = encode_image(cov_img, image_encoding, quality=quality)
-                        processed_pages.append(
-                            ProcessedPage(
-                                index=page_idx,
-                                data=cdata,
-                                ext=cext,
-                                mime=cmime,
-                                width=cov_img.width,
-                                height=cov_img.height,
-                                chapter_label=cov_label,
-                                is_chapter_start=True,
-                                est_bytes=len(cdata),
-                            )
-                        )
+                    )
                     page_idx += 1
 
     for ch, images in chapter_images:
@@ -658,40 +645,26 @@ def convert_and_export(
                             include_free_text=effective_free_text,
                         )
 
-                if req.output_format == OutputFormat.PDF:
-                    # Estimate bytes for PDF partitioning
-                    est_bytes = max(4096, (pil_img.width * pil_img.height) // 3)
-                    processed_pages.append(
-                        ProcessedPage(
-                            index=page_idx,
-                            data=b"",
-                            ext="pdf",
-                            mime="application/pdf",
-                            width=pil_img.width,
-                            height=pil_img.height,
-                            chapter_label=chap_label,
-                            is_chapter_start=first_in_chapter,
-                            pil_image=pil_img,
-                            est_bytes=est_bytes,
-                            bubbles_page=bubbles_page,
-                        )
+                page_encoding = (
+                    ImageEncoding.PNG
+                    if req.output_format == OutputFormat.PDF and image_encoding == ImageEncoding.PNG
+                    else (ImageEncoding.JPEG if req.output_format == OutputFormat.PDF else image_encoding)
+                )
+                data, ext, mime = encode_image(pil_img, page_encoding, quality=quality)
+                processed_pages.append(
+                    ProcessedPage(
+                        index=page_idx,
+                        data=data,
+                        ext=ext,
+                        mime=mime,
+                        width=pil_img.width,
+                        height=pil_img.height,
+                        chapter_label=chap_label,
+                        is_chapter_start=first_in_chapter,
+                        est_bytes=len(data),
+                        bubbles_page=bubbles_page,
                     )
-                else:
-                    data, ext, mime = encode_image(pil_img, image_encoding, quality=quality)
-                    processed_pages.append(
-                        ProcessedPage(
-                            index=page_idx,
-                            data=data,
-                            ext=ext,
-                            mime=mime,
-                            width=pil_img.width,
-                            height=pil_img.height,
-                            chapter_label=chap_label,
-                            is_chapter_start=first_in_chapter,
-                            est_bytes=len(data),
-                            bubbles_page=bubbles_page,
-                        )
-                    )
+                )
                 first_in_chapter = False
                 page_idx += 1
 

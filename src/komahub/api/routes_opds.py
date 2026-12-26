@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import sqlite3
+import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
 from komahub.models import OpdsBrowseOut, OpdsFeedCreate, OpdsFeedOut, OpdsImportRequest
 from komahub.services.converter import sanitize_filename
@@ -17,7 +19,7 @@ from komahub.services.opds_server import (
     OPDS_NAV_MIME,
     build_categories_feed,
     build_category_series_feed,
-    build_chapter_cbz_bytes,
+    build_chapter_cbz_file,
     build_exports_feed,
     build_opensearch_xml,
     build_or_get_cached_preset_chapter,
@@ -147,6 +149,7 @@ def opds_download_export(request: Request, export_id: int):
 
 @router.get("/opds/download/chapter/{chapter_id}")
 def opds_download_chapter_cbz(request: Request, chapter_id: int):
+    settings = request.app.state.settings
     db = request.app.state.db
     chap = db.get_chapter(chapter_id)
     if not chap:
@@ -154,11 +157,25 @@ def opds_download_chapter_cbz(request: Request, chapter_id: int):
     series = db.get_series(int(chap["series_id"]))
     series_name = series["title"] if series else "Manga"
     filename = sanitize_filename(f"{series_name} - Cap {chap['number']}") + ".cbz"
-    cbz_bytes = build_chapter_cbz_bytes(chap)
-    return Response(
-        content=cbz_bytes,
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=settings.tmp_dir,
+            prefix=f"opds_ch_{chapter_id}_",
+            suffix=".cbz",
+            delete=False,
+        ) as tf:
+            tmp_path = Path(tf.name)
+        build_chapter_cbz_file(chap, tmp_path)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+    return FileResponse(
+        tmp_path,
         media_type=FORMAT_MIME["cbz"],
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        filename=filename,
+        background=BackgroundTask(tmp_path.unlink, missing_ok=True),
     )
 
 

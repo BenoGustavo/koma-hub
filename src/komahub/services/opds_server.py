@@ -519,13 +519,13 @@ def stream_page_jpeg(image_bytes_or_path: Path | bytes, max_width: int | None = 
     return buf.getvalue()
 
 
-def build_chapter_cbz_bytes(chapter: dict[str, Any]) -> bytes:
+def build_chapter_cbz_file(chapter: dict[str, Any], out_path: Path) -> Path:
+    """Stream chapter images + optional KomaBubbles.json directly into a CBZ file on disk."""
     folder = Path(chapter["folder_path"])
     images = list_sorted_images(folder)
     bubbles_path = folder / "bubbles.json"
     bmap = load_bubble_map(bubbles_path, expected_pages=len(images)) if bubbles_path.is_file() else None
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_STORED) as zf:
         for idx, img_path in enumerate(images, start=1):
             zf.write(img_path, arcname=f"{idx:04d}{img_path.suffix.lower()}")
         if bmap is not None:
@@ -533,7 +533,7 @@ def build_chapter_cbz_bytes(chapter: dict[str, Any]) -> bytes:
                 EMBEDDED_FILENAME,
                 json.dumps(bmap, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
             )
-    return buf.getvalue()
+    return out_path
 
 
 def _load_stamp(stamp_file: Path) -> dict[str, Any] | None:

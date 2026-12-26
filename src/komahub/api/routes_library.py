@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -373,10 +374,11 @@ async def import_uploaded_files(
     try:
         for idx, arch in enumerate(archive_files, start=1):
             orig_name = Path(arch.filename or "arch.cbz").name
-            tmp_dir = settings.tmp_dir / f"upload_{idx}_{id(arch)}"
-            tmp_dir.mkdir(parents=True, exist_ok=True)
+            tmp_dir = Path(tempfile.mkdtemp(prefix=f"upload_{idx}_", dir=settings.tmp_dir))
             tmp_path = tmp_dir / orig_name
-            tmp_path.write_bytes(await arch.read())
+            with open(tmp_path, "wb") as out_f:
+                while chunk := await arch.read(1024 * 1024):
+                    out_f.write(chunk)
             try:
                 ser, ch = import_archive_file(
                     settings,
