@@ -28,6 +28,7 @@
     imageH: 0,
     imageLoadToken: 0,
     sessionToken: 0,
+    editRevision: 0,
     drawRect: { x: 0, y: 0, w: 0, h: 0 },
     interaction: null,
     dragListIdx: -1,
@@ -50,18 +51,21 @@
     return Math.max(min, Math.min(max, val));
   }
 
-  function normalizeBox(box) {
-    const w = clamp(Number(box.w) || 0, MIN_BOX_SIZE, 1);
-    const h = clamp(Number(box.h) || 0, MIN_BOX_SIZE, 1);
+  function normalizeBox(box, enforceMinSize = false) {
+    const minSize = enforceMinSize ? MIN_BOX_SIZE : 0;
+    const w = clamp(Number(box.w) || 0, minSize, 1);
+    const h = clamp(Number(box.h) || 0, minSize, 1);
     const x = clamp(Number(box.x) || 0, 0, Math.max(0, 1 - w));
     const y = clamp(Number(box.y) || 0, 0, Math.max(0, 1 - h));
+    const parsedConf = Number(box.conf ?? 1);
+    const conf = Number.isFinite(parsedConf) ? clamp(parsedConf, 0, 1) : 1.0;
     return {
       x: Number(x.toFixed(5)),
       y: Number(y.toFixed(5)),
       w: Number(w.toFixed(5)),
       h: Number(h.toFixed(5)),
       kind: String(box.kind || "manual"),
-      conf: clamp(Number(box.conf ?? 1), 0, 1),
+      conf,
     };
   }
 
@@ -91,6 +95,7 @@
 
   function setDirty(flag) {
     ui.dirty = Boolean(flag);
+    if (ui.dirty) ui.editRevision += 1;
     const badge = document.getElementById("bubble-dirty-badge");
     if (badge) badge.classList.toggle("hidden", !ui.dirty);
   }
@@ -404,6 +409,7 @@
     }
 
     ui.currentPage = target;
+    ui.editRevision += 1;
     setAddMode(false);
     setDirty(false);
     const pageInput = document.getElementById("bubble-page-input");
@@ -412,7 +418,7 @@
     if (totalEl) totalEl.textContent = String(ui.pageCount);
 
     const pData = ui.pagesMap[String(ui.currentPage)];
-    ui.bubbles = pData && Array.isArray(pData.bubbles) ? pData.bubbles.map(normalizeBox) : [];
+    ui.bubbles = pData && Array.isArray(pData.bubbles) ? pData.bubbles.map((b) => normalizeBox(b, false)) : [];
     ui.selectedIdx = ui.bubbles.length ? 0 : -1;
 
     updateSubtitle();
@@ -733,9 +739,13 @@
       row.addEventListener("drop", (e) => {
         e.preventDefault();
         row.classList.remove("drag-over");
-        const fromIdx = ui.dragListIdx >= 0 ? ui.dragListIdx : Number(e.dataTransfer?.getData("text/plain"));
+        let fromIdx = ui.dragListIdx;
+        if (fromIdx < 0) {
+          const raw = (e.dataTransfer?.getData("text/plain") || "").trim();
+          fromIdx = raw !== "" && /^\d+$/.test(raw) ? Number(raw) : -1;
+        }
         ui.dragListIdx = -1;
-        if (Number.isInteger(fromIdx) && fromIdx !== idx) {
+        if (Number.isInteger(fromIdx) && fromIdx >= 0 && fromIdx !== idx) {
           moveBubbleInList(fromIdx, idx);
         }
       });
@@ -909,13 +919,16 @@
         const top = Math.min(y0, y1);
         const right = Math.max(x0, x1);
         const bottom = Math.max(y0, y1);
-        const resized = normalizeBox({
-          ...b,
-          x: left,
-          y: top,
-          w: Math.max(MIN_BOX_SIZE, right - left),
-          h: Math.max(MIN_BOX_SIZE, bottom - top),
-        });
+        const resized = normalizeBox(
+          {
+            ...b,
+            x: left,
+            y: top,
+            w: Math.max(MIN_BOX_SIZE, right - left),
+            h: Math.max(MIN_BOX_SIZE, bottom - top),
+          },
+          true
+        );
         Object.assign(b, resized);
         setDirty(true);
         renderEditorCanvas();
@@ -933,14 +946,17 @@
         const pb = act.previewBox;
         if (pb.w >= MIN_BOX_SIZE && pb.h >= MIN_BOX_SIZE) {
           ui.bubbles.push(
-            normalizeBox({
-              x: pb.x,
-              y: pb.y,
-              w: pb.w,
-              h: pb.h,
-              kind: "manual",
-              conf: 1.0,
-            })
+            normalizeBox(
+              {
+                x: pb.x,
+                y: pb.y,
+                w: pb.w,
+                h: pb.h,
+                kind: "manual",
+                conf: 1.0,
+              },
+              true
+            )
           );
           ui.selectedIdx = ui.bubbles.length - 1;
           setDirty(true);
@@ -973,8 +989,11 @@
 
   async function saveCurrentPage() {
     if (!ui.mode) return;
+    const token = ui.sessionToken;
+    const targetPage = ui.currentPage;
+    const rev = ui.editRevision;
     const payload = {
-      bubbles: ui.bubbles.map(normalizeBox),
+      bubbles: ui.bubbles.map((b) => normalizeBox(b, false)),
       direction: ui.direction,
       edited: true,
     };
@@ -983,28 +1002,33 @@
     try {
       let url = "";
       if (ui.mode === "chapter") {
-        url = `/api/bubbles/chapter/${encodeURIComponent(ui.chapterId)}/page/${ui.currentPage}`;
+        url = `/api/bubbles/chapter/${encodeURIComponent(ui.chapterId)}/page/${targetPage}`;
       } else if (ui.mode === "export") {
-        url = `/api/bubbles/cbz/page?export_id=${encodeURIComponent(ui.exportId)}&page=${ui.currentPage}`;
+        url = `/api/bubbles/cbz/page?export_id=${encodeURIComponent(ui.exportId)}&page=${targetPage}`;
       } else {
-        url = `/api/bubbles/cbz/page?path=${encodeURIComponent(ui.cbzPath)}&page=${ui.currentPage}`;
+        url = `/api/bubbles/cbz/page?path=${encodeURIComponent(ui.cbzPath)}&page=${targetPage}`;
       }
       const res = await window.api(url, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      ui.pagesMap[String(ui.currentPage)] = res.page_data || {
+      if (token !== ui.sessionToken) return;
+      ui.pagesMap[String(targetPage)] = res.page_data || {
         w: ui.imageW,
         h: ui.imageH,
         edited: true,
         bubbles: payload.bubbles,
       };
-      setDirty(false);
+      if (targetPage === ui.currentPage && rev === ui.editRevision) {
+        setDirty(false);
+      }
       updateSubtitle();
-      notify(`Página ${ui.currentPage} salva!`);
+      notify(`Página ${targetPage} salva!`);
     } catch (err) {
-      notify(err.message || "Falha ao salvar página.", "error");
+      if (token === ui.sessionToken) {
+        notify(err.message || "Falha ao salvar página.", "error");
+      }
     } finally {
       if (saveBtn) saveBtn.disabled = false;
     }
@@ -1012,11 +1036,14 @@
 
   async function redetectCurrentPage() {
     if (!ui.mode) return;
+    const token = ui.sessionToken;
+    const targetPage = ui.currentPage;
+    const rev = ui.editRevision;
     const btn = document.getElementById("btn-bubble-redetect");
     if (btn) btn.disabled = true;
     try {
       const body = {
-        page: ui.currentPage,
+        page: targetPage,
         direction: ui.direction,
         confidence: getBubbleConfidencePref(),
         include_free_text: getFreeTextPref(),
@@ -1030,15 +1057,18 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      ui.bubbles = Array.isArray(res.bubbles) ? res.bubbles.map(normalizeBox) : [];
+      if (token !== ui.sessionToken || targetPage !== ui.currentPage || rev !== ui.editRevision) return;
+      ui.bubbles = Array.isArray(res.bubbles) ? res.bubbles.map((b) => normalizeBox(b, false)) : [];
       ui.selectedIdx = ui.bubbles.length ? 0 : -1;
       setDirty(true);
       renderBubbleList();
       renderEditorCanvas();
       renderPreviewCanvas();
-      notify(`IA detectou ${ui.bubbles.length} balão(ões) na página ${ui.currentPage}.`);
+      notify(`IA detectou ${ui.bubbles.length} balão(ões) na página ${targetPage}.`);
     } catch (err) {
-      notify(err.message || "Falha ao re-rodar IA.", "error");
+      if (token === ui.sessionToken) {
+        notify(err.message || "Falha ao re-rodar IA.", "error");
+      }
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -1046,26 +1076,33 @@
 
   async function reorderCurrentPage() {
     if (!ui.bubbles.length) return;
+    const token = ui.sessionToken;
+    const targetPage = ui.currentPage;
+    const rev = ui.editRevision;
+    const targetDir = ui.direction;
     try {
       const res = await window.api("/api/bubbles/reorder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          bubbles: ui.bubbles.map(normalizeBox),
+          bubbles: ui.bubbles.map((b) => normalizeBox(b, false)),
           page_w: Math.max(1, Math.round(ui.imageW || 1000)),
           page_h: Math.max(1, Math.round(ui.imageH || 1400)),
-          direction: ui.direction,
+          direction: targetDir,
         }),
       });
-      ui.bubbles = Array.isArray(res.bubbles) ? res.bubbles.map(normalizeBox) : ui.bubbles;
+      if (token !== ui.sessionToken || targetPage !== ui.currentPage || rev !== ui.editRevision) return;
+      ui.bubbles = Array.isArray(res.bubbles) ? res.bubbles.map((b) => normalizeBox(b, false)) : ui.bubbles;
       ui.selectedIdx = ui.bubbles.length ? 0 : -1;
       setDirty(true);
       renderBubbleList();
       renderEditorCanvas();
       renderPreviewCanvas();
-      notify(`Balões reordenados em ${ui.direction.toUpperCase()}.`);
+      notify(`Balões reordenados em ${targetDir.toUpperCase()}.`);
     } catch (err) {
-      notify(err.message || "Falha ao reordenar balões.", "error");
+      if (token === ui.sessionToken) {
+        notify(err.message || "Falha ao reordenar balões.", "error");
+      }
     }
   }
 
@@ -1073,6 +1110,7 @@
     if (!confirmDiscardIfDirty()) return;
     ui.sessionToken += 1;
     ui.imageLoadToken += 1;
+    ui.editRevision += 1;
     setDirty(false);
     setAddMode(false);
     if (typeof window.closeModal === "function") {
@@ -1085,6 +1123,7 @@
   async function openSession(mode, targetIdOrPath, title) {
     const token = ++ui.sessionToken;
     ui.imageLoadToken += 1;
+    ui.editRevision += 1;
     ui.mode = mode;
     ui.chapterId = mode === "chapter" ? targetIdOrPath : null;
     ui.exportId = mode === "export" ? targetIdOrPath : null;

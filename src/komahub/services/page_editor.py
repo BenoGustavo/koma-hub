@@ -7,6 +7,7 @@ from PIL import Image
 
 from komahub.db import Database
 from komahub.services.bubbles_core import (
+    path_lock,
     sync_chapter_bubbles_on_delete,
     sync_chapter_bubbles_on_reorder,
     sync_chapter_bubbles_on_rotate,
@@ -92,13 +93,14 @@ def reorder_chapter_pages(db: Database, chapter_id: int, new_order: list[int]) -
         raise ValueError(f"Capítulo {chapter_id} não encontrado.")
 
     folder = Path(chap["folder_path"])
-    images = list_sorted_images(folder)
-    if len(new_order) != len(images) or sorted(new_order) != list(range(len(images))):
-        raise ValueError(f"Ordem inválida: esperado permutação de 0..{len(images) - 1}.")
+    with path_lock(folder / "bubbles.json"):
+        images = list_sorted_images(folder)
+        if len(new_order) != len(images) or sorted(new_order) != list(range(len(images))):
+            raise ValueError(f"Ordem inválida: esperado permutação de 0..{len(images) - 1}.")
 
-    ordered = [images[i] for i in new_order]
-    page_count, size_bytes = _renumber_images(folder, ordered)
-    sync_chapter_bubbles_on_reorder(folder, new_order)
+        ordered = [images[i] for i in new_order]
+        page_count, size_bytes = _renumber_images(folder, ordered)
+        sync_chapter_bubbles_on_reorder(folder, new_order)
     updated = db.update_chapter_stats(chapter_id, page_count, size_bytes)
     return {"chapter": updated, "page_count": page_count}
 
@@ -109,20 +111,21 @@ def delete_chapter_pages(db: Database, chapter_id: int, indices: list[int]) -> d
         raise ValueError(f"Capítulo {chapter_id} não encontrado.")
 
     folder = Path(chap["folder_path"])
-    images = list_sorted_images(folder)
-    to_remove = {i for i in indices if 0 <= i < len(images)}
-    if not to_remove:
-        raise ValueError("Nenhum índice de página válido selecionado para exclusão.")
+    with path_lock(folder / "bubbles.json"):
+        images = list_sorted_images(folder)
+        to_remove = {i for i in indices if 0 <= i < len(images)}
+        if not to_remove:
+            raise ValueError("Nenhum índice de página válido selecionado para exclusão.")
 
-    remaining = [p for i, p in enumerate(images) if i not in to_remove]
-    if not remaining:
-        raise ValueError("Não é possível excluir todas as páginas do capítulo (remova o capítulo inteiro em vez disso).")
+        remaining = [p for i, p in enumerate(images) if i not in to_remove]
+        if not remaining:
+            raise ValueError("Não é possível excluir todas as páginas do capítulo (remova o capítulo inteiro em vez disso).")
 
-    for i in to_remove:
-        images[i].unlink(missing_ok=True)
+        for i in to_remove:
+            images[i].unlink(missing_ok=True)
 
-    page_count, size_bytes = _renumber_images(folder, remaining)
-    sync_chapter_bubbles_on_delete(folder, to_remove)
+        page_count, size_bytes = _renumber_images(folder, remaining)
+        sync_chapter_bubbles_on_delete(folder, to_remove)
     updated = db.update_chapter_stats(chapter_id, page_count, size_bytes)
     return {"chapter": updated, "deleted_count": len(to_remove), "page_count": page_count}
 
@@ -133,20 +136,22 @@ def rotate_chapter_page(db: Database, chapter_id: int, page_index: int, degrees:
         raise ValueError(f"Capítulo {chapter_id} não encontrado.")
 
     folder = Path(chap["folder_path"])
-    images = list_sorted_images(folder)
-    if page_index < 0 or page_index >= len(images):
-        raise ValueError("Índice de página fora do intervalo.")
+    with path_lock(folder / "bubbles.json"):
+        images = list_sorted_images(folder)
+        if page_index < 0 or page_index >= len(images):
+            raise ValueError("Índice de página fora do intervalo.")
 
-    target = images[page_index]
-    with Image.open(target) as raw:
-        img = normalize_image_mode(raw)
-        # Positive degrees = clockwise for intuitive UI behavior
-        rotated = img.rotate(-degrees, expand=True)
-        fmt = "PNG" if target.suffix.lower() == ".png" else ("WEBP" if target.suffix.lower() == ".webp" else "JPEG")
-        save_kwargs = {"optimize": True} if fmt in ("PNG", "JPEG") else {"quality": 92}
-        rotated.save(target, format=fmt, **save_kwargs)
+        target = images[page_index]
+        with Image.open(target) as raw:
+            img = normalize_image_mode(raw)
+            # Positive degrees = clockwise for intuitive UI behavior
+            rotated = img.rotate(-degrees, expand=True)
+            fmt = "PNG" if target.suffix.lower() == ".png" else ("WEBP" if target.suffix.lower() == ".webp" else "JPEG")
+            save_kwargs = {"optimize": True} if fmt in ("PNG", "JPEG") else {"quality": 92}
+            rotated.save(target, format=fmt, **save_kwargs)
 
-    sync_chapter_bubbles_on_rotate(folder, page_index, degrees)
-    size_bytes = sum(p.stat().st_size for p in images)
-    db.update_chapter_stats(chapter_id, len(images), size_bytes)
+        sync_chapter_bubbles_on_rotate(folder, page_index, degrees)
+        size_bytes = sum(p.stat().st_size for p in images)
+        total_pages = len(images)
+    db.update_chapter_stats(chapter_id, total_pages, size_bytes)
     return {"rotated": True, "page_index": page_index, "width": rotated.width, "height": rotated.height}

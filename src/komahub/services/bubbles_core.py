@@ -5,6 +5,9 @@ import json
 import math
 import os
 import tempfile
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -17,6 +20,34 @@ EMBEDDED_FILENAME = "KomaBubbles.json"
 ENGINE_NAME = "rtdetr-v2+yolo-panels"
 
 _VALID_SCAN_MODES = frozenset({"force", "rescan_unedited", "missing_only"})
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: dict[str, list[Any]] = {}
+
+
+@contextmanager
+def path_lock(path: Path) -> Iterator[None]:
+    """Acquire a ref-counted per-path lock and evict it once no thread holds or waits on it."""
+    key = os.path.normcase(str(Path(path).resolve(strict=False)))
+    with _PATH_LOCKS_GUARD:
+        entry = _PATH_LOCKS.get(key)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _PATH_LOCKS[key] = entry
+        entry[1] += 1
+        lock: threading.Lock = entry[0]
+
+    acquired = False
+    try:
+        lock.acquire()
+        acquired = True
+        yield
+    finally:
+        if acquired:
+            lock.release()
+        with _PATH_LOCKS_GUARD:
+            entry[1] -= 1
+            if entry[1] == 0:
+                _PATH_LOCKS.pop(key, None)
 
 
 def _utc_now_iso() -> str:

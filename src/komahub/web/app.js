@@ -52,6 +52,8 @@ const state = {
   watches: [],
   watchGenerateBubbles: null,
   watchGenerateBubblesDirty: false,
+  watchBubbleConfidence: null,
+  watchIncludeFreeText: null,
   pluginRepos: [],
   activePluginSettings: null,
   activeSeries: null,
@@ -1758,6 +1760,8 @@ async function loadWatchAutomation() {
   $("#watch-autoconv-toggle").checked = !!cfg.auto_convert;
   state.watchGenerateBubbles = cfg.generate_bubbles === undefined ? null : cfg.generate_bubbles;
   state.watchGenerateBubblesDirty = false;
+  state.watchBubbleConfidence = cfg.bubble_confidence === undefined ? null : cfg.bubble_confidence;
+  state.watchIncludeFreeText = cfg.include_free_text === undefined ? null : cfg.include_free_text;
   $("#watch-generate-bubbles").checked = cfg.generate_bubbles ?? !!state.prefs.generate_bubbles_on_export;
 
   const pSel = $("#watch-preset-select");
@@ -1805,8 +1809,12 @@ $("#btn-save-watch-auto").addEventListener("click", async () => {
         output_format: $("#watch-format-select").value || "cbz",
         auto_copy_target_id: copyTargetVal ? Number(copyTargetVal) : null,
         generate_bubbles: generateBubbles,
+        bubble_confidence: state.watchBubbleConfidence,
+        include_free_text: state.watchIncludeFreeText,
       }),
     });
+    state.watchGenerateBubbles = generateBubbles;
+    state.watchGenerateBubblesDirty = false;
     toast("Regras de automação do Watch Folder salvas!");
     loadWatchAutomation();
   } catch (err) {

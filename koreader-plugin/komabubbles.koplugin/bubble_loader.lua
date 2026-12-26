@@ -213,7 +213,8 @@ function BubbleLoader.loadForFile(filepath, doc_pages)
                     end
                 end
                 if matched_entry then
-                    local entry_cmd = util.shell_escape({ "unzip", "-qqp", filepath, matched_entry }) .. " 2>/dev/null"
+                    local escaped_entry = matched_entry:gsub("([%*%?%[%]\\])", "\\%1")
+                    local entry_cmd = util.shell_escape({ "unzip", "-qqp", filepath, escaped_entry }) .. " 2>/dev/null"
                     raw = runCommand(entry_cmd)
                 end
             end

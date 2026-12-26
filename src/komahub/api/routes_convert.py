@@ -19,6 +19,7 @@ from komahub.models import (
     JobOut,
     PreviewPageRequest,
 )
+from komahub.api.routes_bubbles import is_loopback, reject_unc
 from komahub.services.bubbles_core import sidecar_path_for_cbz
 from komahub.services.converter import convert_and_export
 from komahub.services.imaging import (
@@ -207,15 +208,35 @@ def list_export_targets(request: Request):
 
 @router.post("/targets", response_model=ExportTargetOut, status_code=201)
 def create_export_target(request: Request, payload: ExportTargetCreate):
+    if not is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: apenas acesso local pode cadastrar destinos.",
+        )
+    raw_path = reject_unc(payload.path)
+    try:
+        dest = Path(raw_path).expanduser().resolve()
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="Caminho de destino inválido.") from exc
+    if dest == dest.parent:
+        raise HTTPException(
+            status_code=400,
+            detail="Não é permitido cadastrar a raiz do disco como destino.",
+        )
     db = request.app.state.db
     try:
-        return db.create_export_target(payload.name, payload.path)
+        return db.create_export_target(payload.name, raw_path)
     except sqlite3.IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Este destino já está salvo.") from exc
 
 
 @router.delete("/targets/{target_id}")
 def delete_export_target(request: Request, target_id: int):
+    if not is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: apenas acesso local pode remover destinos.",
+        )
     if not request.app.state.db.delete_export_target(target_id):
         raise HTTPException(status_code=404, detail="Destino não encontrado.")
     return {"deleted": True, "target_id": target_id}

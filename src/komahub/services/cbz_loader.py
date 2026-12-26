@@ -43,6 +43,7 @@ MUPDF_CBZ_EXTENSIONS: frozenset[str] = frozenset(
 
 _EMBEDDED_FILENAME = "KomaBubbles.json"
 _EMBEDDED_LOWER = _EMBEDDED_FILENAME.lower()
+_MAX_EMBEDDED_JSON_BYTES = 64 * 1024 * 1024
 _DIGIT_RUN_RE = re.compile(r"[0-9]+")
 
 
@@ -54,7 +55,8 @@ def _normalize_entry_name(name: str) -> str:
     return name.replace("\\", "/")
 
 
-def _is_macosx_entry(name: str) -> bool:
+def is_macosx_entry(name: str) -> bool:
+    """Return True if a ZIP entry resides inside a __MACOSX metadata folder."""
     norm = _normalize_entry_name(name).lstrip("/")
     return any(part.upper() == "__MACOSX" for part in norm.split("/") if part)
 
@@ -93,7 +95,7 @@ def list_cbz_image_entries(cbz_path: Path) -> list[str]:
                 for info in zf.infolist()
                 if not info.is_dir()
                 and not _is_encrypted(info)
-                and not _is_macosx_entry(info.filename)
+                and not is_macosx_entry(info.filename)
                 and posixpath.splitext(_normalize_entry_name(info.filename))[1].lower()
                 in MUPDF_CBZ_EXTENSIONS
             ]
@@ -124,7 +126,7 @@ def read_embedded_bubbles_json(cbz_path: Path) -> dict[str, Any] | None:
             root_match: zipfile.ZipInfo | None = None
             subfolder_matches: list[zipfile.ZipInfo] = []
             for info in zf.infolist():
-                if info.is_dir() or _is_encrypted(info) or _is_macosx_entry(info.filename):
+                if info.is_dir() or _is_encrypted(info) or is_macosx_entry(info.filename):
                     continue
                 norm = _normalize_entry_name(info.filename).lstrip("/")
                 if posixpath.basename(norm).lower() != _EMBEDDED_LOWER:
@@ -140,8 +142,13 @@ def read_embedded_bubbles_json(cbz_path: Path) -> dict[str, Any] | None:
                 target = subfolder_matches[0]
             if target is None:
                 return None
+            if target.file_size > _MAX_EMBEDDED_JSON_BYTES:
+                return None
 
-            raw = zf.read(target.filename)
+            with zf.open(target, "r") as stream:
+                raw = stream.read(_MAX_EMBEDDED_JSON_BYTES + 1)
+            if len(raw) > _MAX_EMBEDDED_JSON_BYTES:
+                return None
             parsed = json.loads(raw.decode("utf-8-sig"))
             return parsed if isinstance(parsed, dict) else None
     except (zipfile.BadZipFile, OSError, RuntimeError, zlib.error, UnicodeDecodeError, json.JSONDecodeError):

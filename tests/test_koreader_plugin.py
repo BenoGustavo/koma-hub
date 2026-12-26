@@ -259,7 +259,8 @@ def test_bubble_loader_contracts_and_precedence():
     assert '.sdr/bubbles.json"' in raw
     assert 'util.shell_escape({ "unzip", "-qqp", filepath, "KomaBubbles.json" }) .. " 2>/dev/null"' in raw
     assert 'util.shell_escape({ "unzip", "-Z1", filepath }) .. " 2>/dev/null"' in raw
-    assert 'util.shell_escape({ "unzip", "-qqp", filepath, matched_entry }) .. " 2>/dev/null"' in raw
+    assert 'matched_entry:gsub("([%*%?%[%]\\\\])", "\\\\%1")' in raw
+    assert 'util.shell_escape({ "unzip", "-qqp", filepath, escaped_entry }) .. " 2>/dev/null"' in raw
     assert "__macosx/" in raw.lower()
     assert "*/KomaBubbles.json" not in raw
     assert 'io.popen(cmd, "r")' in raw
@@ -490,6 +491,12 @@ fake_unzip["'unzip' '-Z1' '/books/vol1.cbz' 2>/dev/null"] = "__MACOSX/KomaBubble
 fake_unzip["'unzip' '-qqp' '/books/vol1.cbz' 'sub/KomaBubbles.json' 2>/dev/null"] = "OK_EMB"
 loaded = Loader.loadForFile("/books/vol1.cbz", 2)
 assert(loaded and loaded.source == "embedded" and loaded.total_bubbles == 1)
+
+-- Tier 3 glob escaping for subfolder names containing [, ], *, ?, and backslash
+fake_unzip["'unzip' '-Z1' '/books/vol1.cbz' 2>/dev/null"] = "vol [1]*?\\\\a/KomaBubbles.json\\n"
+fake_unzip["'unzip' '-qqp' '/books/vol1.cbz' 'vol \\\\[1\\\\]\\\\*\\\\?\\\\\\\\a/KomaBubbles.json' 2>/dev/null"] = "OK_ESC"
+loaded = Loader.loadForFile("/books/vol1.cbz", 2)
+assert(loaded and loaded.source == "embedded" and loaded.total_bubbles == 1)
 io.open = orig_open
 io.popen = orig_popen
 """
@@ -518,8 +525,10 @@ def test_bubble_overlay_safety_invariants():
     native_m = re.search(r"local function bubbleToNativeRect\([^)]*\)(.*?)\nend", raw, re.DOTALL)
     assert native_m is not None
     assert "return Geom:new{" in native_m.group(1)
-    # cache_key includes rot and formatted gamma, and cached_key is only set when cached_bb ~= nil
-    assert 'string.format(\n        "%d:%d:%d:%d:%.2f:%dx%d:%s",' in raw
+    # cache_key includes rot, formatted gamma, and formatted zoom; cached_key is only set when cached_bb ~= nil
+    assert 'string.format(\n        "%d:%d:%d:%d:%.2f:%dx%d:%s:%.4f",' in raw
+    assert "pcall(function()\n        return document:transformRect(" in raw
+    assert "pcall(function()\n        return Document.renderPage(" in raw
     assert "if self.cached_bb ~= nil then" in raw
     assert "self.cached_key = nil" in raw
 
@@ -655,18 +664,28 @@ def test_main_lua_lifecycle_and_safety_invariants():
     )
     assert "self._saved_view = nil" in restore_body
 
-    # Navigation wrapper: pass multi-page jumps straight through, pcall orig & unconditionally clear _pending_nav_dir
+    # Navigation wrapper: pass no_page_turn and multi-page jumps straight through, pcall orig & clear _pending_nav_dir
     reader_ready_body = raw[raw.index("function KomaBubbles:onReaderReady()") :]
-    assert "diff ~= 1 and diff ~= -1" in reader_ready_body
+    assert "onGotoViewRel = function(paging, diff, no_page_turn)" in reader_ready_body
+    assert "no_page_turn or (diff ~= 1 and diff ~= -1)" in reader_ready_body
+    assert "return plugin._orig_onGotoViewRel(paging, diff, no_page_turn)" in reader_ready_body
     idx_pending_set = reader_ready_body.index("plugin._pending_nav_dir = dir")
     idx_orig_call = reader_ready_body.index(
-        "local ok, res = pcall(plugin._orig_onGotoViewRel, paging, diff)", idx_pending_set
+        "local ok, res = pcall(plugin._orig_onGotoViewRel, paging, diff, no_page_turn)", idx_pending_set
     )
-    after_orig = reader_ready_body[idx_orig_call : idx_orig_call + 160]
+    after_orig = reader_ready_body[idx_orig_call : idx_orig_call + 180]
     assert "plugin._pending_nav_dir = nil" in after_orig
     assert "if not ok then" in after_orig
     assert "error(res)" in after_orig
     assert "BubbleLayout.resolvePageBoundary(" in raw
+
+    # Same-page onPageUpdate and onSetDimensions preserve bubble_idx and popup_hidden
+    page_upd_m = re.search(r"function KomaBubbles:onPageUpdate\([^)]*\)(.*?)\nend", raw, re.DOTALL)
+    assert page_upd_m is not None
+    assert "page == self.current_page and self._pending_nav_dir == nil" in page_upd_m.group(1)
+    set_dim_m = re.search(r"function KomaBubbles:onSetDimensions\([^)]*\)(.*?)\nend", raw, re.DOTALL)
+    assert set_dim_m is not None
+    assert "self:_refreshPageState(self:_currentPage(), true)" in set_dim_m.group(1)
 
     # Post-paint UI refresh (NEVER "partial")
     assert 'return "ui",' in raw

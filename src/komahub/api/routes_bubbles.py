@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import os
 import shutil
 import threading
 import zipfile
@@ -32,6 +31,7 @@ from komahub.services.bubbles import (
 from komahub.services.bubbles_core import (
     load_bubble_map,
     make_empty_bubble_map,
+    path_lock,
     reorder_page_bubbles,
     save_bubble_map_atomic,
     sidecar_path_for_cbz,
@@ -56,18 +56,6 @@ _PAGE_IMAGE_JPEG_QUALITY = 85
 _PAGE_IMAGE_CACHE_MAX = 24
 _PAGE_IMAGE_CACHE_LOCK = threading.Lock()
 _PAGE_IMAGE_CACHE: OrderedDict[tuple[str, int, int], bytes] = OrderedDict()
-_PATH_LOCKS_GUARD = threading.Lock()
-_PATH_LOCKS: dict[str, threading.Lock] = {}
-
-
-def _get_path_lock(path: Path) -> threading.Lock:
-    key = os.path.normcase(str(path.resolve(strict=False)))
-    with _PATH_LOCKS_GUARD:
-        lock = _PATH_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _PATH_LOCKS[key] = lock
-        return lock
 
 
 def _utc_now_iso() -> str:
@@ -78,7 +66,8 @@ def _ctx(request: Request) -> tuple[Settings, Database]:
     return request.app.state.settings, request.app.state.db
 
 
-def _is_loopback(request: Request) -> bool:
+def is_loopback(request: Request) -> bool:
+    """Return True when the HTTP client originates from the local loopback interface."""
     host = request.client.host if request.client else ""
     return host in _LOOPBACK_HOSTS
 
@@ -89,7 +78,8 @@ def _is_unc(raw_path: str) -> bool:
     return normalized.startswith("//") or stripped.startswith("//")
 
 
-def _reject_unc(raw_path: str | None) -> str:
+def reject_unc(raw_path: str | None) -> str:
+    """Validate that raw_path is non-empty and not a network UNC path."""
     raw = (raw_path or "").strip()
     if not raw:
         raise HTTPException(status_code=400, detail="Caminho não informado.")
@@ -104,7 +94,13 @@ def _export_target_roots(db: Database) -> list[Path]:
         raw = str(target.get("path") or "").strip()
         if not raw or _is_unc(raw):
             continue
-        roots.append(Path(raw).expanduser().resolve())
+        try:
+            resolved = Path(raw).expanduser().resolve()
+        except OSError:
+            continue
+        if resolved == resolved.parent:
+            continue
+        roots.append(resolved)
     return roots
 
 
@@ -127,10 +123,10 @@ def validate_local_path(
     required_suffix: str | None = None,
     must_exist: bool = True,
 ) -> Path:
-    raw = _reject_unc(raw_path)
+    raw = reject_unc(raw_path)
     candidate = Path(raw).expanduser().resolve()
 
-    if not _is_loopback(request):
+    if not is_loopback(request):
         if not any(candidate.is_relative_to(root) for root in _allowed_lan_roots(settings, db)):
             raise HTTPException(
                 status_code=403,
@@ -152,10 +148,10 @@ def validate_local_path(
 
 
 def validate_plugin_install_dir(raw_path: str, request: Request, db: Database) -> Path:
-    raw = _reject_unc(raw_path)
+    raw = reject_unc(raw_path)
     dest = Path(raw).expanduser().resolve()
 
-    if not _is_loopback(request):
+    if not is_loopback(request):
         if not any(dest.is_relative_to(root) for root in _export_target_roots(db)):
             raise HTTPException(
                 status_code=403,
@@ -306,30 +302,31 @@ def _get_cached_page_jpeg(
     *,
     is_managed_export: bool = False,
 ) -> bytes:
-    try:
-        mtime_ns = cbz_path.stat().st_mtime_ns
-    except OSError as exc:
-        raise HTTPException(status_code=404, detail="Arquivo CBZ não encontrado.") from exc
+    with path_lock(cbz_path):
+        try:
+            mtime_ns = cbz_path.stat().st_mtime_ns
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail="Arquivo CBZ não encontrado.") from exc
 
-    cache_key = (str(cbz_path), mtime_ns, page)
-    with _PAGE_IMAGE_CACHE_LOCK:
-        cached = _PAGE_IMAGE_CACHE.get(cache_key)
-        if cached is not None:
-            _PAGE_IMAGE_CACHE.move_to_end(cache_key)
-            return cached
+        cache_key = (str(cbz_path), mtime_ns, page)
+        with _PAGE_IMAGE_CACHE_LOCK:
+            cached = _PAGE_IMAGE_CACHE.get(cache_key)
+            if cached is not None:
+                _PAGE_IMAGE_CACHE.move_to_end(cache_key)
+                return cached
 
-    entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=is_managed_export)
-    _resolve_page_or_400(page, len(entries))
-    try:
-        with zipfile.ZipFile(cbz_path, "r") as zf:
-            img = open_cbz_page_image(zf, entries[page - 1])
-    except (ValueError, zipfile.BadZipFile, OSError) as exc:
-        detail = (
-            "Não foi possível ler a página do CBZ da exportação."
-            if is_managed_export
-            else str(exc)
-        )
-        raise HTTPException(status_code=400, detail=detail) from exc
+        entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=is_managed_export)
+        _resolve_page_or_400(page, len(entries))
+        try:
+            with zipfile.ZipFile(cbz_path, "r") as zf:
+                img = open_cbz_page_image(zf, entries[page - 1])
+        except (ValueError, zipfile.BadZipFile, OSError) as exc:
+            detail = (
+                "Não foi possível ler a página do CBZ da exportação."
+                if is_managed_export
+                else str(exc)
+            )
+            raise HTTPException(status_code=400, detail=detail) from exc
 
     img.thumbnail((_PAGE_IMAGE_MAX_DIM, _PAGE_IMAGE_MAX_DIM), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
@@ -445,18 +442,19 @@ def detect_single_page_route(request: Request, payload: BubbleDetectPageRequest)
         else:
             raise HTTPException(status_code=400, detail="Informe 'chapter_id', 'export_id' ou 'path'.")
 
-        entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=is_managed_export)
-        _resolve_page_or_400(payload.page, len(entries))
-        try:
-            with zipfile.ZipFile(cbz_path, "r") as zf:
-                img = open_cbz_page_image(zf, entries[payload.page - 1])
-        except (ValueError, zipfile.BadZipFile, OSError) as exc:
-            detail = (
-                "Não foi possível ler a página do CBZ da exportação."
-                if is_managed_export
-                else str(exc)
-            )
-            raise HTTPException(status_code=400, detail=detail) from exc
+        with path_lock(cbz_path):
+            entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=is_managed_export)
+            _resolve_page_or_400(payload.page, len(entries))
+            try:
+                with zipfile.ZipFile(cbz_path, "r") as zf:
+                    img = open_cbz_page_image(zf, entries[payload.page - 1])
+            except (ValueError, zipfile.BadZipFile, OSError) as exc:
+                detail = (
+                    "Não foi possível ler a página do CBZ da exportação."
+                    if is_managed_export
+                    else str(exc)
+                )
+                raise HTTPException(status_code=400, detail=detail) from exc
 
     backend = get_default_backend(settings)
     detected = detect_page_bubbles(
@@ -481,37 +479,48 @@ def detect_single_page_route(request: Request, payload: BubbleDetectPageRequest)
 def list_cbz_bubbles_route(request: Request, dir: str = Query(...)):
     settings, db = _ctx(request)
     target_dir = validate_local_path(dir, request, settings, db, expect_dir=True)
-    cbz_files = sorted(
-        (p for p in target_dir.iterdir() if p.is_file() and p.suffix.lower() == ".cbz"),
-        key=lambda p: mupdf_natcasecmp_key(p.name),
-    )
+    root_resolved = target_dir.resolve()
+    cbz_files: list[Path] = []
+    for p in target_dir.iterdir():
+        if p.suffix.lower() != ".cbz":
+            continue
+        try:
+            resolved = p.resolve()
+            if not resolved.is_relative_to(root_resolved) or not resolved.is_file():
+                continue
+        except OSError:
+            continue
+        cbz_files.append(p)
+    cbz_files.sort(key=lambda p: mupdf_natcasecmp_key(p.name))
     items: list[dict[str, Any]] = []
     for cbz_file in cbz_files:
-        bmap = load_bubble_map(sidecar_path_for_cbz(cbz_file))
-        if bmap is None:
-            raw_emb = read_embedded_bubbles_json(cbz_file)
-            bmap = validate_bubble_map(raw_emb) if raw_emb is not None else None
+        with path_lock(cbz_file):
+            bmap = load_bubble_map(sidecar_path_for_cbz(cbz_file))
+            if bmap is None:
+                raw_emb = read_embedded_bubbles_json(cbz_file)
+                bmap = validate_bubble_map(raw_emb) if raw_emb is not None else None
 
-        has_bubbles = bmap is not None
-        bubble_count = (
-            sum(len(pg.get("bubbles", [])) for pg in bmap["pages"].values())
-            if bmap is not None
-            else 0
-        )
-        manually_edited = bool(bmap.get("manually_edited", False)) if bmap is not None else False
-        if bmap is not None:
-            page_count = int(bmap.get("source_pages") or 0)
-        else:
-            try:
-                page_count = len(list_cbz_image_entries(cbz_file))
-            except ValueError:
-                page_count = 0
+            has_bubbles = bmap is not None
+            bubble_count = (
+                sum(len(pg.get("bubbles", [])) for pg in bmap["pages"].values())
+                if bmap is not None
+                else 0
+            )
+            manually_edited = bool(bmap.get("manually_edited", False)) if bmap is not None else False
+            if bmap is not None:
+                page_count = int(bmap.get("source_pages") or 0)
+            else:
+                try:
+                    page_count = len(list_cbz_image_entries(cbz_file))
+                except ValueError:
+                    page_count = 0
+            size_bytes = cbz_file.stat().st_size
 
         items.append(
             {
                 "path": str(cbz_file),
                 "name": cbz_file.name,
-                "size_bytes": cbz_file.stat().st_size,
+                "size_bytes": size_bytes,
                 "has_bubbles": has_bubbles,
                 "bubble_count": bubble_count,
                 "page_count": page_count,
@@ -530,8 +539,10 @@ def get_chapter_bubbles_route(request: Request, chapter_id: int):
     series = db.get_series(int(chap["series_id"]))
     direction = str((series or {}).get("reading_direction") or "rtl")
     folder = Path(chap["folder_path"])
-    page_count = len(list_sorted_images(folder))
-    bmap = load_bubble_map(folder / "bubbles.json", expected_pages=page_count)
+    bpath = folder / "bubbles.json"
+    with path_lock(bpath):
+        page_count = len(list_sorted_images(folder))
+        bmap = load_bubble_map(bpath, expected_pages=page_count)
     if bmap is None:
         bmap = make_empty_bubble_map(source_pages=page_count, direction=direction)
     return {
@@ -564,7 +575,7 @@ def update_chapter_page_bubbles_route(
     series = db.get_series(int(chap["series_id"]))
     direction = str((series or {}).get("reading_direction") or "rtl")
     bpath = folder / "bubbles.json"
-    with _get_path_lock(bpath):
+    with path_lock(bpath):
         bmap = load_bubble_map(bpath, expected_pages=page_count)
         if bmap is None:
             bmap = make_empty_bubble_map(source_pages=page_count, direction=direction)
@@ -587,14 +598,15 @@ def get_cbz_bubbles_route(
 ):
     settings, db = _ctx(request)
     cbz_path, exp = resolve_cbz_target(path, export_id, request, settings, db)
-    entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=exp is not None)
-    page_count = len(entries)
-    source, bmap = _load_cbz_bubble_map(
-        cbz_path,
-        page_count,
-        prefer_embedded=exp is not None,
-        default_direction=_export_default_direction(db, exp),
-    )
+    with path_lock(cbz_path):
+        entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=exp is not None)
+        page_count = len(entries)
+        source, bmap = _load_cbz_bubble_map(
+            cbz_path,
+            page_count,
+            prefer_embedded=exp is not None,
+            default_direction=_export_default_direction(db, exp),
+        )
     return {
         "source": source,
         "page_count": page_count,
@@ -628,7 +640,7 @@ def update_cbz_page_bubbles_route(
     settings, db = _ctx(request)
     cbz_path, exp = resolve_cbz_target(path, export_id, request, settings, db)
     is_managed_export = exp is not None
-    with _get_path_lock(cbz_path):
+    with path_lock(cbz_path):
         entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=is_managed_export)
         page_count = len(entries)
         _resolve_page_or_400(page, page_count)
@@ -661,6 +673,7 @@ def update_cbz_page_bubbles_route(
                     status_code=400,
                     detail="Não foi possível atualizar o CBZ da exportação.",
                 ) from exc
+            sidecar_path_for_cbz(cbz_path).unlink(missing_ok=True)
             file_size = cbz_path.stat().st_size
             doc_hash = koreader_partial_md5(cbz_path)
             db.update_export_file_meta(int(exp["id"]), file_size, doc_hash)

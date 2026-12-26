@@ -98,7 +98,7 @@ function BubbleOverlay:_ensureCropBitmap(document, pageno, active_idx, active_na
     local rot = self.view.state.rotation or 0
     local gamma = self.view.state.gamma or 1.0
     local cache_key = string.format(
-        "%d:%d:%d:%d:%.2f:%dx%d:%s",
+        "%d:%d:%d:%d:%.2f:%dx%d:%s:%.4f",
         pageno,
         active_idx,
         Screen:getRotationMode(),
@@ -106,7 +106,8 @@ function BubbleOverlay:_ensureCropBitmap(document, pageno, active_idx, active_na
         gamma,
         screen_w,
         screen_h,
-        tostring(popup_size or "medium")
+        tostring(popup_size or "medium"),
+        zoom
     )
     if self.cached_key == cache_key then
         return self.cached_bb
@@ -123,8 +124,10 @@ function BubbleOverlay:_ensureCropBitmap(document, pageno, active_idx, active_na
         w = active_native_rect.w,
         h = active_native_rect.h,
     }
-    local scaled = document:transformRect(rect, zoom, rot)
-    if scaled then
+    local ok_tr, scaled = pcall(function()
+        return document:transformRect(rect, zoom, rot)
+    end)
+    if ok_tr and scaled then
         scaled.w = math.max(1, math.floor((scaled.w or 1) + 0.5))
         scaled.h = math.max(1, math.floor((scaled.h or 1) + 0.5))
         rect.scaled_rect = scaled
@@ -137,16 +140,18 @@ function BubbleOverlay:_ensureCropBitmap(document, pageno, active_idx, active_na
         }
     end
 
-    local tile = Document.renderPage(
-        document,
-        pageno,
-        rect,
-        zoom,
-        rot,
-        gamma,
-        true
-    )
-    self.cached_bb = tile and tile.bb and tile.bb:copy() or nil
+    local ok_rp, tile = pcall(function()
+        return Document.renderPage(
+            document,
+            pageno,
+            rect,
+            zoom,
+            rot,
+            gamma,
+            true
+        )
+    end)
+    self.cached_bb = (ok_rp and tile and tile.bb) and tile.bb:copy() or nil
     if self.cached_bb ~= nil then
         self.cached_key = cache_key
     else

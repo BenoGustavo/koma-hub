@@ -50,6 +50,7 @@ function KomaBubbles:init()
     self.popup_size = G_reader_settings:readSetting("komabubbles_popup_size") or "medium"
 
     self.loaded = nil
+    self.current_page = nil
     self.current_bubbles = {}
     self.bubble_idx = 0
     self.popup_hidden = false
@@ -83,16 +84,24 @@ function KomaBubbles:_requestUiRefresh(prev_dirty)
     end)
 end
 
-function KomaBubbles:_refreshPageState(pageno)
+function KomaBubbles:_refreshPageState(pageno, preserve_state)
     local page = pageno or self:_currentPage()
+    self.current_page = page
     self.current_bubbles = self.loaded and BubbleLoader.getPageBubbles(self.loaded, page) or {}
-    self.popup_hidden = false
+    local keep = (preserve_state == true)
+    if not keep then
+        self.popup_hidden = false
+    end
     if self.overlay then
         self.overlay:clearCache()
     end
     local count = #self.current_bubbles
     if count == 0 then
         self.bubble_idx = 0
+    elseif keep and self.bubble_idx and self.bubble_idx >= 1 then
+        if self.bubble_idx > count then
+            self.bubble_idx = count
+        end
     elseif self._pending_nav_dir == -1 then
         self.bubble_idx = count
     else
@@ -101,6 +110,7 @@ function KomaBubbles:_refreshPageState(pageno)
 end
 
 function KomaBubbles:_syncPageBoundary(new_page, prev_page, direction, fallback_idx)
+    self.current_page = new_page
     self.current_bubbles = self.loaded and BubbleLoader.getPageBubbles(self.loaded, new_page) or {}
     local count = #self.current_bubbles
     local next_idx = BubbleLayout.resolvePageBoundary(direction, prev_page, new_page, count, fallback_idx)
@@ -314,12 +324,12 @@ function KomaBubbles:onReaderReady()
     if self.ui.paging and not self._orig_onGotoViewRel then
         local plugin = self
         self._orig_onGotoViewRel = self.ui.paging.onGotoViewRel
-        self.ui.paging.onGotoViewRel = function(paging, diff)
-            if diff ~= 1 and diff ~= -1 then
-                return plugin._orig_onGotoViewRel(paging, diff)
+        self.ui.paging.onGotoViewRel = function(paging, diff, no_page_turn)
+            if no_page_turn or (diff ~= 1 and diff ~= -1) then
+                return plugin._orig_onGotoViewRel(paging, diff, no_page_turn)
             end
             if not (plugin.enabled and plugin.loaded) then
-                return plugin._orig_onGotoViewRel(paging, diff)
+                return plugin._orig_onGotoViewRel(paging, diff, no_page_turn)
             end
             local count = plugin.current_bubbles and #plugin.current_bubbles or 0
             local step
@@ -339,7 +349,7 @@ function KomaBubbles:onReaderReady()
             local prev_page = paging.current_page
             local fallback_idx = plugin.bubble_idx
             plugin._pending_nav_dir = dir
-            local ok, res = pcall(plugin._orig_onGotoViewRel, paging, diff)
+            local ok, res = pcall(plugin._orig_onGotoViewRel, paging, diff, no_page_turn)
             plugin._pending_nav_dir = nil
             if not ok then
                 error(res)
@@ -393,7 +403,9 @@ function KomaBubbles:onPageUpdate(pageno)
     if not self.overlay then
         return
     end
-    self:_refreshPageState(pageno)
+    local page = pageno or self:_currentPage()
+    local preserve = (page == self.current_page and self._pending_nav_dir == nil)
+    self:_refreshPageState(page, preserve)
 end
 
 function KomaBubbles:onSetDimensions()
@@ -401,7 +413,7 @@ function KomaBubbles:onSetDimensions()
         return
     end
     self.overlay:clearCache()
-    self:_refreshPageState(self:_currentPage())
+    self:_refreshPageState(self:_currentPage(), true)
 end
 
 function KomaBubbles:onSaveSettings()

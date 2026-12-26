@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import posixpath
 import re
 import shutil
 import subprocess
@@ -12,7 +13,12 @@ from xml.etree import ElementTree as ET
 from komahub.config import Settings
 from komahub.db import Database
 from komahub.services.bubbles_core import save_bubble_map_atomic, validate_bubble_map
-from komahub.services.cbz_loader import mupdf_natcasecmp_key, read_embedded_bubbles_json
+from komahub.services.cbz_loader import (
+    MUPDF_CBZ_EXTENSIONS,
+    is_macosx_entry,
+    mupdf_natcasecmp_key,
+    read_embedded_bubbles_json,
+)
 from komahub.services.imaging import (
     is_image_file,
     list_sorted_images,
@@ -230,8 +236,14 @@ def import_image_bytes_as_chapter(
     reading_direction: str = "rtl",
     tags: list[str] | None = None,
     preserve_order: bool = False,
+    allow_mupdf_extensions: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    valid = [(name, data) for name, data in images if is_image_file(name) and data]
+    def _is_accepted_image(name: str) -> bool:
+        if allow_mupdf_extensions:
+            return posixpath.splitext(name.replace("\\", "/"))[1].lower() in MUPDF_CBZ_EXTENSIONS
+        return is_image_file(name)
+
+    valid = [(name, data) for name, data in images if _is_accepted_image(name) and data]
     if not valid:
         raise ValueError("Nenhuma imagem válida encontrada para importar.")
     if not preserve_order:
@@ -536,23 +548,25 @@ def import_archive_file(
 
     meta: dict[str, Any] = {}
     extracted: list[tuple[str, bytes]] = []
+    raw_bubbles = read_embedded_bubbles_json(archive_path)
+    has_embedded_bubbles = raw_bubbles is not None
 
     with zipfile.ZipFile(archive_path, "r") as zf:
         for info in zf.infolist():
-            if info.is_dir():
+            if info.is_dir() or (info.flag_bits & 0x1):
                 continue
             name = info.filename
-            if name.startswith("__MACOSX/") or Path(name).name.startswith("."):
+            if is_macosx_entry(name) or Path(name).name.startswith("."):
                 continue
+            ext = posixpath.splitext(name.replace("\\", "/"))[1].lower()
             if Path(name).name.lower() == "comicinfo.xml":
                 meta = parse_comic_info_bytes(zf.read(info))
-            elif is_image_file(name):
+            elif (ext in MUPDF_CBZ_EXTENSIONS) if has_embedded_bubbles else is_image_file(name):
                 extracted.append((name, zf.read(info)))
 
     if not extracted:
         raise ValueError(f"Nenhuma imagem encontrada dentro de {archive_path.name}.")
 
-    raw_bubbles = read_embedded_bubbles_json(archive_path)
     embedded_bubbles = (
         validate_bubble_map(raw_bubbles, expected_pages=len(extracted))
         if raw_bubbles is not None
@@ -589,6 +603,7 @@ def import_archive_file(
         reading_direction=resolved_dir,
         tags=meta.get("tags"),
         preserve_order=embedded_bubbles is not None,
+        allow_mupdf_extensions=has_embedded_bubbles,
     )
     if embedded_bubbles is not None and chapter["page_count"] == len(extracted):
         save_bubble_map_atomic(Path(chapter["folder_path"]) / "bubbles.json", embedded_bubbles)

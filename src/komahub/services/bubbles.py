@@ -18,6 +18,7 @@ from komahub.services.bubbles_core import (
     filter_and_deduplicate_detections,
     load_bubble_map,
     merge_scan_pages,
+    path_lock,
     reorder_page_bubbles,
     save_bubble_map_atomic,
     sidecar_path_for_cbz,
@@ -466,10 +467,11 @@ def scan_chapter_bubbles(
     """Scan a chapter image folder and atomically write <chapter_folder>/bubbles.json."""
     _validate_scan_mode(scan_mode)
     folder = Path(chapter_folder)
-    images = list_sorted_images(folder)
-    total = len(images)
     out_path = folder / "bubbles.json"
-    existing = load_bubble_map(out_path, expected_pages=total)
+    with path_lock(out_path):
+        images = list_sorted_images(folder)
+        total = len(images)
+        existing = load_bubble_map(out_path, expected_pages=total)
 
     if scan_mode == "missing_only" and existing is not None:
         return {
@@ -492,8 +494,9 @@ def scan_chapter_bubbles(
                 progress_cb(idx, total, f"Kept edited page {idx}/{total}")
             continue
 
-        with Image.open(img_path) as raw_img:
-            img = raw_img.convert("RGB")
+        with path_lock(out_path):
+            with Image.open(img_path) as raw_img:
+                img = raw_img.convert("RGB")
         fresh_pages[page_key] = detect_page_bubbles(
             img,
             backend=backend,
@@ -514,7 +517,8 @@ def scan_chapter_bubbles(
         scan_mode=scan_mode,
         engine=backend.engine_name,
     )
-    save_bubble_map_atomic(out_path, merged)
+    with path_lock(out_path):
+        save_bubble_map_atomic(out_path, merged)
     return {
         "path": str(out_path),
         "source_pages": total,
@@ -540,56 +544,73 @@ def scan_cbz_file(
     target = Path(cbz_path)
     sidecar = sidecar_path_for_cbz(target)
 
-    # Fast path: skip opening the CBZ altogether when missing_only finds a valid sidecar.
-    if scan_mode == "missing_only" and sidecar.is_file():
-        existing_fast = load_bubble_map(sidecar, expected_pages=None)
-        if existing_fast is not None:
-            return {
-                "path": str(sidecar),
-                "cbz_path": str(target),
-                "source_pages": existing_fast["source_pages"],
-                "scanned_pages": 0,
-                "skipped": True,
-                "bubble_map": existing_fast,
-            }
+    # Fast path: skip opening the CBZ when missing_only finds a valid sidecar,
+    # or skip scanning without writing a redundant sidecar when valid embedded bubbles exist.
+    if scan_mode == "missing_only":
+        with path_lock(target):
+            if sidecar.is_file():
+                existing_fast = load_bubble_map(sidecar, expected_pages=None)
+                if existing_fast is not None:
+                    return {
+                        "path": str(sidecar),
+                        "cbz_path": str(target),
+                        "source_pages": existing_fast["source_pages"],
+                        "scanned_pages": 0,
+                        "skipped": True,
+                        "bubble_map": existing_fast,
+                    }
+            embedded_fast = read_embedded_bubbles_json(target)
+            if embedded_fast is not None:
+                validated_emb = validate_bubble_map(embedded_fast, expected_pages=None)
+                if validated_emb is not None:
+                    return {
+                        "path": str(target),
+                        "cbz_path": str(target),
+                        "source_pages": validated_emb["source_pages"],
+                        "scanned_pages": 0,
+                        "skipped": True,
+                        "bubble_map": validated_emb,
+                    }
 
-    entries = list_cbz_image_entries(target)
-    total = len(entries)
-    existing = load_bubble_map(sidecar, expected_pages=total)
-    if existing is None and scan_mode == "rescan_unedited":
-        embedded = read_embedded_bubbles_json(target)
-        if embedded is not None:
-            existing = validate_bubble_map(embedded, expected_pages=total)
+    with path_lock(target):
+        entries = list_cbz_image_entries(target)
+        total = len(entries)
+        existing = load_bubble_map(sidecar, expected_pages=total)
+        if existing is None and scan_mode == "rescan_unedited":
+            embedded = read_embedded_bubbles_json(target)
+            if embedded is not None:
+                existing = validate_bubble_map(embedded, expected_pages=total)
 
     fresh_pages: dict[str, dict[str, Any]] = {}
     scanned_pages = 0
-    with zipfile.ZipFile(target, "r") as zf:
-        for idx, entry_name in enumerate(entries, start=1):
-            if cancel_cb is not None and cancel_cb():
-                raise ScanCancelledError("Bubble scan cancelled.")
-            page_key = str(idx)
-            ex_page = existing["pages"].get(page_key) if existing else None
-            if (
-                scan_mode == "rescan_unedited"
-                and isinstance(ex_page, dict)
-                and bool(ex_page.get("edited"))
-            ):
-                if progress_cb is not None:
-                    progress_cb(idx, total, f"Kept edited page {idx}/{total}")
-                continue
-
-            img = open_cbz_page_image(zf, entry_name)
-            fresh_pages[page_key] = detect_page_bubbles(
-                img,
-                backend=backend,
-                direction=direction,
-                conf_threshold=conf_threshold,
-                include_free_text=include_free_text,
-            )
-            scanned_pages += 1
-            _maybe_clear_cuda_cache(idx)
+    for idx, entry_name in enumerate(entries, start=1):
+        if cancel_cb is not None and cancel_cb():
+            raise ScanCancelledError("Bubble scan cancelled.")
+        page_key = str(idx)
+        ex_page = existing["pages"].get(page_key) if existing else None
+        if (
+            scan_mode == "rescan_unedited"
+            and isinstance(ex_page, dict)
+            and bool(ex_page.get("edited"))
+        ):
             if progress_cb is not None:
-                progress_cb(idx, total, f"Scanned page {idx}/{total}")
+                progress_cb(idx, total, f"Kept edited page {idx}/{total}")
+            continue
+
+        with path_lock(target):
+            with zipfile.ZipFile(target, "r") as zf:
+                img = open_cbz_page_image(zf, entry_name)
+        fresh_pages[page_key] = detect_page_bubbles(
+            img,
+            backend=backend,
+            direction=direction,
+            conf_threshold=conf_threshold,
+            include_free_text=include_free_text,
+        )
+        scanned_pages += 1
+        _maybe_clear_cuda_cache(idx)
+        if progress_cb is not None:
+            progress_cb(idx, total, f"Scanned page {idx}/{total}")
 
     merged = merge_scan_pages(
         existing,
@@ -599,7 +620,8 @@ def scan_cbz_file(
         scan_mode=scan_mode,
         engine=backend.engine_name,
     )
-    save_bubble_map_atomic(sidecar, merged)
+    with path_lock(target):
+        save_bubble_map_atomic(sidecar, merged)
     return {
         "path": str(sidecar),
         "cbz_path": str(target),
@@ -651,10 +673,19 @@ def scan_cbz_path(
         raise FileNotFoundError(f"Target path is neither file nor directory: '{path}'")
 
     mode = _validate_scan_mode(scan_mode or "missing_only")
-    cbz_files = sorted(
-        (p for p in path.rglob("*") if p.is_file() and p.suffix.lower() == ".cbz"),
-        key=lambda p: mupdf_natcasecmp_key(str(p)),
-    )
+    root_resolved = path.resolve()
+    cbz_files: list[Path] = []
+    for p in path.rglob("*"):
+        if p.suffix.lower() != ".cbz":
+            continue
+        try:
+            resolved = p.resolve()
+            if not resolved.is_relative_to(root_resolved) or not resolved.is_file():
+                continue
+        except OSError:
+            continue
+        cbz_files.append(p)
+    cbz_files.sort(key=lambda p: mupdf_natcasecmp_key(str(p)))
     total_files = len(cbz_files)
     results: list[dict[str, Any]] = []
     scanned_files = 0

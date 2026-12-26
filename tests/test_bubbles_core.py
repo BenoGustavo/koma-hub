@@ -611,3 +611,96 @@ def test_importer_extracts_embedded_komabubbles_json(tmp_path: Path):
     _series2, chapter2 = import_archive_file(cfg, db, cbz_stale)
     assert not (Path(chapter2["folder_path"]) / "bubbles.json").exists()
 
+
+def test_path_lock_serializes_and_evicts_entries(tmp_path: Path):
+    import threading
+    import time
+
+    from komahub.services import bubbles_core
+
+    target = tmp_path / "lock_target.cbz"
+    active = 0
+    max_active = 0
+    guard = threading.Lock()
+
+    def worker():
+        nonlocal active, max_active
+        with bubbles_core.path_lock(target):
+            with guard:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.02)
+            with guard:
+                active -= 1
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert max_active == 1
+    assert bubbles_core._PATH_LOCKS == {}
+
+
+def test_read_embedded_bubbles_json_rejects_oversized_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from komahub.services import cbz_loader
+
+    cbz = tmp_path / "huge_json.cbz"
+    payload = make_empty_bubble_map(source_pages=1, direction="rtl")
+    with zipfile.ZipFile(cbz, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr(EMBEDDED_FILENAME, json.dumps(payload))
+
+    assert read_embedded_bubbles_json(cbz) is not None
+    monkeypatch.setattr(cbz_loader, "_MAX_EMBEDDED_JSON_BYTES", 16)
+    assert read_embedded_bubbles_json(cbz) is None
+
+
+def test_importer_parity_skips_encrypted_nested_macosx_and_accepts_mupdf_exts(tmp_path: Path):
+    from komahub.db import Database
+    from komahub.services.importer import import_archive_file
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
+    cfg.ensure_directories()
+    db = Database(cfg.db_path)
+
+    ppm_bytes = _img_bytes(20, 30, "PPM")
+    png_bytes = _img_bytes(20, 30, "PNG")
+    payload = make_empty_bubble_map(source_pages=2, direction="rtl")
+    payload["pages"]["1"] = {
+        "w": 20,
+        "h": 30,
+        "spread": False,
+        "edited": True,
+        "bubbles": [{"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2, "kind": "manual", "conf": 1.0}],
+    }
+
+    cbz = tmp_path / "Parity - Cap 01.cbz"
+    with zipfile.ZipFile(cbz, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("001.png", png_bytes)
+        zf.writestr("002.ppm", ppm_bytes)
+        zf.writestr("nested/__MACOSX/003.png", png_bytes)
+        zf.writestr("secret.png", png_bytes)
+        zf.writestr(EMBEDDED_FILENAME, json.dumps(payload))
+
+    # Mark secret.png (4th entry, index 3) as encrypted (flag_bits & 0x1)
+    data = bytearray(cbz.read_bytes())
+    lfh = -1
+    for _ in range(4):
+        lfh = data.find(b"PK\x03\x04", lfh + 1)
+    assert lfh != -1
+    struct.pack_into("<H", data, lfh + 6, struct.unpack_from("<H", data, lfh + 6)[0] | 0x1)
+    cdh = -1
+    for _ in range(4):
+        cdh = data.find(b"PK\x01\x02", cdh + 1)
+    assert cdh != -1
+    struct.pack_into("<H", data, cdh + 8, struct.unpack_from("<H", data, cdh + 8)[0] | 0x1)
+    cbz.write_bytes(bytes(data))
+
+    _series, chapter = import_archive_file(cfg, db, cbz)
+    assert chapter["page_count"] == 2
+    saved = load_bubble_map(Path(chapter["folder_path"]) / "bubbles.json", expected_pages=2)
+    assert saved is not None
+    assert saved["pages"]["1"]["bubbles"][0]["kind"] == "manual"
+
+

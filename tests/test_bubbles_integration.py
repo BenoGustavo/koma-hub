@@ -1813,6 +1813,13 @@ def test_web_ui_bubbles_assets_and_dom_ids(tmp_path: Path):
         assert "state.watchGenerateBubbles" in app_js
         assert "watchBubEl.disabled" in app_js
         assert "state.watchGenerateBubblesDirty" in app_js
+        assert "state.watchBubbleConfidence" in app_js
+        assert "state.watchIncludeFreeText" in app_js
+        assert "bubble_confidence: state.watchBubbleConfidence" in app_js
+        assert "include_free_text: state.watchIncludeFreeText" in app_js
+        assert "editRevision" in js_text
+        assert "enforceMinSize" in js_text
+        assert r"/^\d+$/.test(raw)" in js_text
 
 
 def test_scan_cbz_rescan_unedited_preserves_embedded_edited_pages(tmp_path: Path):
@@ -2027,6 +2034,183 @@ def test_confidence_bounds_and_final_cancel_guard_in_bubble_jobs(
         final = jobs.get_job(jid)
         assert final is not None
         assert final.status == "cancelled"
+
+
+def test_targets_security_loopback_unc_and_drive_root_guard(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from komahub.api.routes_bubbles import _export_target_roots
+    from komahub.main import create_app
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+    valid_dir = tmp_path / "usb_target"
+    valid_dir.mkdir(parents=True)
+
+    with TestClient(app) as local_client:
+        # UNC paths (including mixed slashes) and filesystem/drive roots rejected on loopback
+        for bad_path in (
+            r"\\server\share\books",
+            "//server/share/books",
+            r"\/server/share/books",
+            r"/\server/share/books",
+            "C:\\",
+            "C:/",
+            "/",
+        ):
+            r_bad = local_client.post("/api/targets", json={"name": "Bad", "path": bad_path})
+            assert r_bad.status_code == 400, f"Expected 400 for {bad_path!r}, got {r_bad.status_code}"
+
+        r_ok = local_client.post("/api/targets", json={"name": "Valid USB", "path": str(valid_dir)})
+        assert r_ok.status_code == 201
+        target_id = int(r_ok.json()["id"])
+
+        # Drive-root row injected directly into DB is ignored by _export_target_roots()
+        root_str = str(Path(valid_dir.anchor or "/"))
+        app.state.db.create_export_target("Root Inject", root_str)
+        roots = _export_target_roots(app.state.db)
+        assert valid_dir.resolve() in roots
+        assert all(r != r.parent for r in roots)
+
+    with TestClient(app, client=("192.168.1.99", 51234)) as lan_client:
+        assert (
+            lan_client.post("/api/targets", json={"name": "LAN Evil", "path": str(valid_dir)}).status_code
+            == 403
+        )
+        assert lan_client.delete(f"/api/targets/{target_id}").status_code == 403
+
+    with TestClient(app) as local_client:
+        assert local_client.delete(f"/api/targets/{target_id}").status_code == 200
+
+
+def test_managed_export_unlinks_stale_sidecar_and_missing_only_skips_embedded(tmp_path: Path):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+    from komahub.models import ConvertRequest, OutputFormat
+    from komahub.services.cbz_loader import write_embedded_bubbles_json_atomic
+    from komahub.services.converter import convert_and_export
+    from komahub.services.importer import import_local_path
+
+    # 1. Managed export PUT unlinks stale adjacent .bubbles.json sidecar
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        db = app.state.db
+        src_dir = tmp_path / "StaleSidecar" / "Cap 01"
+        src_dir.mkdir(parents=True)
+        _make_chapter_folder(src_dir, 2)
+        imported = import_local_path(cfg, db, str(src_dir.parent), series_title="StaleSidecar")
+        exp = convert_and_export(
+            cfg,
+            db,
+            ConvertRequest(
+                series_id=int(imported["series"]["id"]),
+                chapter_ids=[int(imported["chapters"][0]["id"])],
+                output_format=OutputFormat.CBZ,
+            ),
+        )
+        exp_path = Path(exp["file_path"])
+        stale_sidecar = sidecar_path_for_cbz(exp_path)
+        save_bubble_map_atomic(
+            stale_sidecar,
+            {
+                "schema_version": 1,
+                "engine": "stale",
+                "direction": "rtl",
+                "source_pages": 2,
+                "manually_edited": False,
+                "updated_at": "2026-01-01T00:00:00+00:00",
+                "pages": {},
+            },
+        )
+        assert stale_sidecar.is_file()
+        r_put = client.put(
+            "/api/bubbles/cbz/page",
+            params={"export_id": int(exp["id"]), "page": 1},
+            json={
+                "bubbles": [{"x": 0.2, "y": 0.2, "w": 0.3, "h": 0.2, "kind": "manual", "conf": 1.0}],
+                "edited": True,
+            },
+        )
+        assert r_put.status_code == 200
+        assert r_put.json()["target"] == "embedded"
+        assert not stale_sidecar.exists()
+
+    # 2. missing_only skips CBZ with valid embedded KomaBubbles.json without writing a sidecar
+    emb_cbz = tmp_path / "already_embedded.cbz"
+    _make_cbz(emb_cbz, 2)
+    write_embedded_bubbles_json_atomic(
+        emb_cbz,
+        {
+            "schema_version": 1,
+            "engine": "mock-detector",
+            "direction": "rtl",
+            "source_pages": 2,
+            "manually_edited": False,
+            "updated_at": "2026-12-25T00:00:00+00:00",
+            "pages": {
+                "1": {"w": 400, "h": 600, "spread": False, "edited": False, "bubbles": []},
+                "2": {"w": 400, "h": 600, "spread": False, "edited": False, "bubbles": []},
+            },
+        },
+    )
+    backend = _FakeBackend()
+    res = scan_cbz_file(emb_cbz, backend=backend, scan_mode="missing_only")
+    assert res["skipped"] is True
+    assert res["scanned_pages"] == 0
+    assert backend.calls == 0
+    assert not sidecar_path_for_cbz(emb_cbz).exists()
+    with zipfile.ZipFile(emb_cbz, "r") as zf:
+        assert json.loads(zf.read("KomaBubbles.json").decode("utf-8"))["source_pages"] == 2
+
+
+def test_symlink_escape_skipped_in_scan_cbz_path_and_list_route(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+
+    root_dir = tmp_path / "watched"
+    outside_dir = tmp_path / "outside"
+    root_dir.mkdir()
+    outside_dir.mkdir()
+    safe_cbz = root_dir / "safe.cbz"
+    outside_cbz = outside_dir / "secret.cbz"
+    _make_cbz(safe_cbz, 1)
+    _make_cbz(outside_cbz, 1)
+
+    escape_entry = root_dir / "escape.cbz"
+    try:
+        escape_entry.symlink_to(outside_cbz)
+    except OSError:
+        # Windows without Developer Mode/admin cannot create symlinks; simulate escape via Path.resolve.
+        escape_entry.write_bytes(b"placeholder")
+        orig_resolve = Path.resolve
+
+        def fake_resolve(self: Path, strict: bool = False) -> Path:
+            if self.name == "escape.cbz":
+                return orig_resolve(outside_cbz, strict=strict)
+            return orig_resolve(self, strict=strict)
+
+        monkeypatch.setattr(Path, "resolve", fake_resolve)
+
+    backend = _FakeBackend()
+    scan_res = scan_cbz_path(root_dir, backend=backend)
+    assert scan_res["total_files"] == 1
+    assert [Path(r["cbz_path"]).name for r in scan_res["results"]] == ["safe.cbz"]
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        r_list = client.get("/api/bubbles/cbz/list", params={"dir": str(root_dir)})
+        assert r_list.status_code == 200
+        assert [item["name"] for item in r_list.json()["items"]] == ["safe.cbz"]
+
 
 
 
