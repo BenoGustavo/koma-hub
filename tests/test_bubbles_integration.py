@@ -2212,6 +2212,76 @@ def test_symlink_escape_skipped_in_scan_cbz_path_and_list_route(
         assert [item["name"] for item in r_list.json()["items"]] == ["safe.cbz"]
 
 
+def test_native_path_picker_endpoint_security_lock_and_ui_buttons(tmp_path: Path, monkeypatch):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+    from komahub.services import native_picker
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+
+    with TestClient(app) as client:
+        # 1. Verify all 5 local path inputs expose native OS picker buttons in index.html
+        html = client.get("/").text
+        for target_id in (
+            "imp-local-path",
+            "koreader-plugin-install-path",
+            "bubbles-cbz-dir",
+            "watch-folder-input",
+            "target-path",
+        ):
+            assert f'data-pick-target="{target_id}"' in html
+        assert 'data-pick-target="imp-local-path" data-pick-mode="directory"' in html
+        assert 'data-pick-target="imp-local-path" data-pick-mode="file"' in html
+
+        # 2. UNC initial_dir is rejected unconditionally
+        r_unc = client.post("/api/system/pick-path", json={"mode": "directory", "initial_dir": r"\/evil\share"})
+        assert r_unc.status_code in (400, 403)
+
+        # 3. Mock subprocess selection (file & directory) and cancel
+        picked_dir = tmp_path / "Mangás PT-BR"
+        picked_dir.mkdir()
+
+        def fake_run_ok(cmd, **kwargs):
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=0,
+                stdout=json.dumps({"path": str(picked_dir)}, ensure_ascii=False),
+                stderr="",
+            )
+
+        monkeypatch.setattr(native_picker.subprocess, "run", fake_run_ok)
+        r_ok = client.post("/api/system/pick-path", json={"mode": "directory", "initial_dir": str(tmp_path)})
+        assert r_ok.status_code == 200
+        assert r_ok.json() == {"path": str(picked_dir), "cancelled": False}
+
+        def fake_run_cancel(cmd, **kwargs):
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout='{"path": ""}', stderr="")
+
+        monkeypatch.setattr(native_picker.subprocess, "run", fake_run_cancel)
+        r_cancel = client.post("/api/system/pick-path", json={"mode": "file"})
+        assert r_cancel.status_code == 200
+        assert r_cancel.json() == {"path": "", "cancelled": True}
+
+        # 4. Concurrent picker lock returns 409 Conflict
+        assert native_picker._PICKER_LOCK.acquire(blocking=False)
+        try:
+            r_busy = client.post("/api/system/pick-path", json={"mode": "directory"})
+            assert r_busy.status_code == 409
+        finally:
+            native_picker._PICKER_LOCK.release()
+
+    # 5. Non-loopback LAN client is blocked with 403
+    lan_app = create_app(cfg)
+    with TestClient(lan_app, client=("192.168.1.50", 54321)) as lan_client:
+        r_lan = lan_client.post("/api/system/pick-path", json={"mode": "directory"})
+        assert r_lan.status_code == 403
+
+
+
 
 
 

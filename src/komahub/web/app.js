@@ -3673,6 +3673,47 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// ---- Native OS Path Picker (Explorer / Finder) ----
+
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-pick-target]");
+  if (!btn || btn.disabled) return;
+  const targetId = btn.dataset.pickTarget;
+  const input = targetId ? document.getElementById(targetId) : null;
+  if (!input) return;
+
+  const mode = btn.dataset.pickMode === "file" ? "file" : "directory";
+  const title = btn.dataset.pickTitle || "";
+  const autoList = btn.dataset.pickAutoList === "true";
+  const originalLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Abrindo...";
+
+  try {
+    const res = await api("/api/system/pick-path", {
+      method: "POST",
+      body: JSON.stringify({
+        mode,
+        initial_dir: input.value.trim() || null,
+        title: title || null,
+      }),
+    });
+    if (res && res.path) {
+      input.value = res.path;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      if (autoList) {
+        document.getElementById("btn-list-bubbles-dir")?.click();
+      }
+    }
+  } catch (err) {
+    toast(err.message || "Não foi possível abrir o seletor do sistema.", "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = originalLabel;
+  }
+});
+
 // ---- Init ----
 
 async function boot() {

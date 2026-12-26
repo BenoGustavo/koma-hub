@@ -9,11 +9,15 @@ import sqlite3
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from komahub import __version__
+from komahub.api.routes_bubbles import is_loopback, reject_unc
+from komahub.services.native_picker import PickerBusyError, PickerUnavailableError, pick_native_path
 from komahub.models import (
     BookmarkCreate,
     BookmarkOut,
@@ -614,3 +618,32 @@ def bulk_series_action(request: Request, payload: BulkSeriesActionRequest):
                 Path(ser["cover_path"]).unlink(missing_ok=True)
         affected += 1
     return {"action": payload.action, "affected": affected}
+
+
+class NativePickPathRequest(BaseModel):
+    mode: Literal["directory", "file"] = "directory"
+    initial_dir: str | None = None
+    title: str | None = Field(default=None, max_length=120)
+
+
+@router.post("/system/pick-path")
+def system_pick_native_path(request: Request, payload: NativePickPathRequest):
+    """Open the native OS Explorer/Finder dialog on the local host (loopback only)."""
+    if not is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="O seletor nativo de arquivos/pastas só está disponível a partir do próprio computador (localhost).",
+        )
+    if payload.initial_dir:
+        reject_unc(payload.initial_dir)
+    try:
+        selected = pick_native_path(
+            mode=payload.mode,
+            title=payload.title or "",
+            initial_dir=payload.initial_dir,
+        )
+    except PickerBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PickerUnavailableError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+    return {"path": selected or "", "cancelled": not bool(selected)}

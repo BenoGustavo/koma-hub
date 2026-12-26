@@ -1393,6 +1393,22 @@ textarea.input { resize: vertical; }
   flex-shrink: 0;
 }
 
+.path-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.path-input-row .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.btn-pick-path {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 @media (max-width: 980px) {
   .modal-bubble-editor {
     width: 98vw;

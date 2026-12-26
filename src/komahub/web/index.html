@@ -824,7 +824,10 @@ class MeuConector(BaseConnector):
           <div class="form-row mb-12">
             <div class="form-group grow-2" style="margin-bottom:0;">
               <label for="koreader-plugin-install-path">Instalação direta via USB (pasta <code>koreader/plugins</code>)</label>
-              <input type="text" id="koreader-plugin-install-path" class="input" placeholder="Ex: F:\koreader\plugins" />
+              <div class="path-input-row">
+                <input type="text" id="koreader-plugin-install-path" class="input" placeholder="Ex: F:\koreader\plugins" />
+                <button type="button" class="btn btn-secondary btn-pick-path" data-pick-target="koreader-plugin-install-path" data-pick-mode="directory" data-pick-title="Selecionar pasta koreader/plugins">Procurar</button>
+              </div>
             </div>
             <div class="form-group align-end" style="flex:0 0 auto;margin-bottom:0;">
               <button type="button" class="btn btn-secondary" id="btn-install-koreader-plugin">Instalar no KOReader</button>
@@ -837,7 +840,10 @@ class MeuConector(BaseConnector):
             <div class="form-row">
               <div class="form-group grow-2">
                 <label for="bubbles-cbz-dir">Pasta com arquivos .cbz</label>
-                <input type="text" id="bubbles-cbz-dir" class="input" placeholder="Ex: F:\books\mangas" />
+                <div class="path-input-row">
+                  <input type="text" id="bubbles-cbz-dir" class="input" placeholder="Ex: F:\books\mangas" />
+                  <button type="button" class="btn btn-secondary btn-pick-path" data-pick-target="bubbles-cbz-dir" data-pick-mode="directory" data-pick-title="Selecionar pasta com arquivos .cbz" data-pick-auto-list="true">Procurar</button>
+                </div>
               </div>
               <div class="form-group">
                 <label for="bubbles-cbz-scan-mode">Modo de varredura</label>
@@ -1077,7 +1083,10 @@ class MeuConector(BaseConnector):
               <div class="form-row">
                 <div class="form-group grow-2">
                   <label for="watch-folder-input">Pasta Monitorada (vazio = pasta padrão)</label>
-                  <input type="text" id="watch-folder-input" class="input" placeholder="data/watch" />
+                  <div class="path-input-row">
+                    <input type="text" id="watch-folder-input" class="input" placeholder="data/watch" />
+                    <button type="button" class="btn btn-secondary btn-pick-path" data-pick-target="watch-folder-input" data-pick-mode="directory" data-pick-title="Selecionar pasta monitorada">Procurar</button>
+                  </div>
                 </div>
                 <div class="form-group" style="max-width:120px;">
                   <label for="watch-interval-input">Intervalo (s)</label>
@@ -1127,7 +1136,13 @@ class MeuConector(BaseConnector):
               <h4 class="mb-8">Destinos USB / Pasta de Sincronização</h4>
               <div class="form-row">
                 <div class="form-group"><label for="target-name">Nome</label><input type="text" id="target-name" class="input" placeholder="Ex: Kobo Libra USB" /></div>
-                <div class="form-group grow-2"><label for="target-path">Caminho</label><input type="text" id="target-path" class="input" placeholder="Ex: E:\Books\Manga" /></div>
+                <div class="form-group grow-2">
+                  <label for="target-path">Caminho</label>
+                  <div class="path-input-row">
+                    <input type="text" id="target-path" class="input" placeholder="Ex: E:\Books\Manga" />
+                    <button type="button" class="btn btn-secondary btn-pick-path" data-pick-target="target-path" data-pick-mode="directory" data-pick-title="Selecionar destino USB / pasta de sincronização">Procurar</button>
+                  </div>
+                </div>
               </div>
               <button class="btn btn-secondary btn-sm" id="btn-save-target">+ Salvar Destino USB</button>
               <div id="targets-list" class="list-stack mt-12"></div>
@@ -1218,7 +1233,11 @@ class MeuConector(BaseConnector):
         <div id="import-pane-local" class="hidden">
           <div class="form-group">
             <label for="imp-local-path">Caminho no computador</label>
-            <input type="text" id="imp-local-path" class="input" placeholder="Ex: C:\Mangas\MinhaSerie" />
+            <div class="path-input-row">
+              <input type="text" id="imp-local-path" class="input" placeholder="Ex: C:\Mangas\MinhaSerie" />
+              <button type="button" class="btn btn-secondary btn-pick-path" data-pick-target="imp-local-path" data-pick-mode="directory" data-pick-title="Selecionar pasta de mangá">Pasta</button>
+              <button type="button" class="btn btn-secondary btn-pick-path" data-pick-target="imp-local-path" data-pick-mode="file" data-pick-title="Selecionar arquivo de mangá">Arquivo</button>
+            </div>
             <small class="muted">Aceita pasta com capítulos, pasta de imagens ou arquivo .cbz / .cb7 / .cbr / .epub / .pdf.</small>
           </div>
           <button class="btn btn-primary btn-block mt-12" id="btn-submit-local">Importar do Disco</button>
