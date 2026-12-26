@@ -2,6 +2,25 @@
 
 Todas as mudanças notáveis deste projeto são documentadas neste arquivo seguindo [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Versionamento Semântico](https://semver.org/).
 
+## [1.3.1] — 2026-12-26
+
+### Adicionado
+- **Seletor Nativo do Sistema Operacional (Explorer/Finder):** botões de escolha de pasta e arquivo em todos os campos de caminho local (`POST /api/system/pick-path`, protegido por loopback e `reject_unc`).
+- **Importação Local Inteligente Multi-Séries com Prévia ao Vivo & Progresso:** detecção automática de pastas contendo várias séries/volumes, prévia interativa (`POST /api/import/local/inspect`) com checkboxes por série/arquivo, extração em streaming (~1 MB de RAM), deduplicação rápida por assinatura ativa, cancelamento com limpeza de séries órfãs e barra de progresso em tempo real (`POST /api/import/local/async`).
+- **Cobertura de Testes de Segurança & OPDS:** nova suíte `tests/test_audit_fixes.py` cobrindo bloqueios LAN `403`, autenticação `kosync` `401`, cliente OPDS (`browse_opds_url` + `import_from_opds`), mascaramento de senhas de plugins e regressões da auditoria.
+
+### Segurança
+- **Endurecimento de Rede Local (LAN):** rotas administrativas de instalação/recarregamento/remoção/repositórios/configurações de plugins, backup completo do SQLite (`/api/backup/export`), cópia de exportações para disco (`/api/exports/copy`), importação local (`/api/import/local*`) e pasta vigiada (`/api/watch/*`) agora exigem loopback (`127.0.0.1` / `::1`), mantendo OPDS e `kosync` abertos para e-readers na LAN.
+- **Proteção contra Path Traversal & Segredos:** `LocalInboxPlugin` valida que `work_id`/`chapter_id` permanecem dentro do inbox configurado; `GET/PUT /api/plugins/{id}/settings` mascaram campos `password` sem sobrescrever segredos salvos quando o campo é enviado vazio.
+
+### Corrigido
+- **Estouro de Memória (OOM) em Volumes Grandes:** downloads CBZ via OPDS agora são gravados em disco e enviados via `FileResponse`, uploads de arquivos gravam em blocos de 1 MB e exportações PDF usam streaming de imagens comprimidas via `pymupdf` sem reter imagens PIL descomprimidas em RAM.
+- **Corridas de Concorrência no Windows:** mutex não bloqueante em `AutoWatchService.run_once` e `GlobalMonitorScheduler.run_once`; cópia USB pós-conversão via hook de conclusão no `JobManager` (sem thread de polling nem timeout de 5 min); lock por arquivo (`path_lock`) no cache OPDS dinâmico; nomes isolados via `tempfile.NamedTemporaryFile` em backup, capas, OPDS e plugins.
+- **Metadados, Deduplicação & Limpeza de Disco:** `ComicInfo.xml` com namespace XML padrão (`xmlns`) agora é lido corretamente; Pasta Vigiada compartilha assinatura rápida ativa e detecção multi-séries com o Importador Local; exclusão de série/capítulo remove capas de volume e arquivos em `data/cache/opds/`; `/api/bubbles/cbz/list` percorre subpastas com a mesma função de `scan_cbz_path`; streaming OPDS-PSE usa lista cacheada em ordem MuPDF e ignora `__MACOSX`.
+
+### Melhorado
+- **Desempenho & Código Enxuto:** eliminação de consultas SQL N+1 no Dashboard (`kosync`) e Listas de Leitura; aceleração de `is_blank_page` e `is_color_page` com histogramas em C do Pillow; deduplicação do loop de importação de conectores e da ordenação de faixas de quadros; remoção de código morto, wrapper `process_page_image` redundante e criação da tabela legada `reading_progress` em bancos novos.
+
 ## [1.3.0] — 2026-12-26
 
 ### Adicionado
