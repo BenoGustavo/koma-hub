@@ -68,7 +68,10 @@
       <div id="sidebar-active-jobs" class="sidebar-jobs hidden">
         <div class="row-between small">
           <strong class="accent-text">Fila ativa</strong>
-          <span id="sidebar-job-pct" class="tabular">0%</span>
+          <div class="btn-group" style="gap:4px;">
+            <span id="sidebar-job-pct" class="tabular">0%</span>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-sidebar-cancel-job" title="Cancelar tarefa ativa" style="padding:1px 6px;">&times;</button>
+          </div>
         </div>
         <div class="progress-track"><div class="progress-fill" id="sidebar-job-bar" style="width:0%"></div></div>
         <div class="small muted truncate" id="sidebar-job-msg"></div>
@@ -1193,7 +1196,7 @@ class MeuConector(BaseConnector):
 
   <!-- MODAL: IMPORT -->
   <div class="modal-backdrop hidden" id="modal-import">
-    <div class="modal">
+    <div class="modal modal-lg">
       <div class="modal-header">
         <h3>Importar para Biblioteca</h3>
         <button class="icon-btn" data-close-modal="modal-import">&times;</button>
@@ -1209,13 +1212,13 @@ class MeuConector(BaseConnector):
             <select id="imp-series-select" class="input"></select>
           </div>
           <div class="form-group">
-            <label for="imp-series-title">Ou nome da nova série</label>
-            <input type="text" id="imp-series-title" class="input" placeholder="Ex: Mob Psycho 100" />
+            <label for="imp-series-title">Ou forçar nome de série única (opcional)</label>
+            <input type="text" id="imp-series-title" class="input" placeholder="Vazio = detectar cada série automaticamente" />
           </div>
         </div>
         <div class="form-row">
           <div class="form-group"><label for="imp-ch-num">Capítulo (opcional)</label><input type="text" id="imp-ch-num" class="input" placeholder="Auto" /></div>
-          <div class="form-group"><label for="imp-vol">Volume (opcional)</label><input type="text" id="imp-vol" class="input" placeholder="Ex: 01" /></div>
+          <div class="form-group"><label for="imp-vol">Volume (opcional)</label><input type="text" id="imp-vol" class="input" placeholder="Auto" /></div>
         </div>
 
         <div id="import-pane-upload">
@@ -1234,12 +1237,14 @@ class MeuConector(BaseConnector):
           <div class="form-group">
             <label for="imp-local-path">Caminho no computador</label>
             <div class="path-input-row">
-              <input type="text" id="imp-local-path" class="input" placeholder="Ex: C:\Mangas\MinhaSerie" />
-              <button type="button" class="btn btn-secondary btn-pick-path" data-pick-target="imp-local-path" data-pick-mode="directory" data-pick-title="Selecionar pasta de mangá">Pasta</button>
-              <button type="button" class="btn btn-secondary btn-pick-path" data-pick-target="imp-local-path" data-pick-mode="file" data-pick-title="Selecionar arquivo de mangá">Arquivo</button>
+              <input type="text" id="imp-local-path" class="input" placeholder="Ex: F:\books\mangas ou C:\Mangas\MinhaSerie" />
+              <button type="button" class="btn btn-secondary btn-pick-path" data-pick-target="imp-local-path" data-pick-mode="directory" data-pick-title="Selecionar pasta de mangás" data-pick-auto-inspect="true">Pasta</button>
+              <button type="button" class="btn btn-secondary btn-pick-path" data-pick-target="imp-local-path" data-pick-mode="file" data-pick-title="Selecionar arquivo de mangá" data-pick-auto-inspect="true">Arquivo</button>
+              <button type="button" class="btn btn-secondary btn-pick-path" id="btn-inspect-local" title="Analisar séries e arquivos encontrados antes de importar">Analisar</button>
             </div>
-            <small class="muted">Aceita pasta com capítulos, pasta de imagens ou arquivo .cbz / .cb7 / .cbr / .epub / .pdf.</small>
+            <small class="muted">Aceita pasta raiz com várias séries (ex: pasta <code>mangas</code> do Kindle), pasta de capítulos/imagens ou arquivo .cbz / .cb7 / .cbr / .epub / .pdf. Duplicatas já na biblioteca são puladas.</small>
           </div>
+          <div id="import-local-preview" class="import-preview hidden"></div>
           <button class="btn btn-primary btn-block mt-12" id="btn-submit-local">Importar do Disco</button>
         </div>
 

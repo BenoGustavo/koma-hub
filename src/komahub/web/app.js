@@ -84,6 +84,10 @@ const state = {
     panelIdx: 0,
   },
   jobPoller: null,
+  localImportPreview: null,
+  activeLocalImportJobId: null,
+  lastHandledJobId: null,
+  activeSidebarJobId: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -100,6 +104,7 @@ function esc(str) {
 function formatBytes(bytes) {
   if (!bytes) return "0 KB";
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
@@ -121,11 +126,30 @@ function renderInlineProgress(el, message, opts = {}) {
   const clamped = hasPct ? Math.max(0, Math.min(100, Math.round(opts.pct))) : 0;
   const indeterminate = opts.indeterminate ?? !hasPct;
   const pctLabel = hasPct ? `<span class="tabular accent-text"><strong>${clamped}%</strong></span>` : "";
+  const cancelHtml =
+    typeof opts.onCancel === "function" && !opts.error
+      ? `<button type="button" class="btn btn-danger btn-xs" data-inline-cancel="1">Cancelar</button>`
+      : "";
   const cls = opts.error ? "inline-progress error" : "inline-progress";
   const barHtml = opts.error
     ? ""
     : `<div class="progress-track"><div class="progress-fill${indeterminate ? " indeterminate" : ""}" style="width:${indeterminate ? 38 : clamped}%"></div></div>`;
-  el.innerHTML = `<div class="${cls}"><div class="inline-progress-head"><span>${esc(message)}</span>${pctLabel}</div>${barHtml}</div>`;
+  const rightMeta = pctLabel || cancelHtml ? `<div class="btn-group" style="gap:8px;flex-shrink:0;">${pctLabel}${cancelHtml}</div>` : "";
+  el.innerHTML = `<div class="${cls}"><div class="inline-progress-head"><span class="truncate">${esc(message)}</span>${rightMeta}</div>${barHtml}</div>`;
+  if (typeof opts.onCancel === "function" && !opts.error) {
+    const cancelBtn = el.querySelector("[data-inline-cancel]");
+    if (cancelBtn) {
+      cancelBtn.onclick = async () => {
+        cancelBtn.disabled = true;
+        cancelBtn.textContent = "Cancelando...";
+        try {
+          await opts.onCancel();
+        } catch (err) {
+          toast(err.message || "Não foi possível cancelar.", "error");
+        }
+      };
+    }
+  }
 }
 
 async function pollJobUntilDone(jobId, onTick) {
@@ -1908,16 +1932,305 @@ function populateSeriesSelects() {
   }
 }
 
+function showLibraryGridView() {
+  state.activeSeries = null;
+  switchView("library");
+  $("#series-detail").classList.add("hidden");
+  $("#dashboard-strip").classList.remove("hidden");
+  $("#quick-shelf-bar").classList.remove("hidden");
+  $("#library-filters-bar").classList.toggle("hidden", !state.filtersOpen);
+  $("#library-grid").classList.remove("hidden");
+  renderLibraryGrid();
+}
+
+function resetLocalImportPreview() {
+  state.localImportPreview = null;
+  const box = $("#import-local-preview");
+  if (box) {
+    box.innerHTML = "";
+    box.classList.add("hidden");
+  }
+  const btn = $("#btn-submit-local");
+  if (btn) {
+    btn.textContent = "Importar do Disco";
+    btn.disabled = Boolean(state.activeLocalImportJobId);
+  }
+}
+
+function updateLocalImportSubmitButton() {
+  const btn = $("#btn-submit-local");
+  if (!btn) return;
+  if (state.activeLocalImportJobId) {
+    btn.disabled = true;
+    btn.textContent = "Importando...";
+    return;
+  }
+  const preview = state.localImportPreview;
+  if (!preview) {
+    btn.disabled = false;
+    btn.textContent = "Importar do Disco";
+    return;
+  }
+  const checkedInputs = $$('input[name="imp-file-sel"]:checked');
+  const count = checkedInputs.length;
+  if (count === 0) {
+    btn.disabled = true;
+    btn.textContent =
+      preview.new_files === 0 && preview.duplicate_files > 0
+        ? "Todos os arquivos já estão na biblioteca"
+        : "Selecione ao menos 1 arquivo";
+    return;
+  }
+  let totalBytes = 0;
+  const seriesSet = new Set();
+  checkedInputs.forEach((cb) => {
+    totalBytes += Number(cb.dataset.sizeBytes || 0);
+    seriesSet.add(cb.dataset.seriesKey || "");
+  });
+  const serPart = seriesSet.size > 1 ? `${seriesSet.size} séries • ` : "";
+  btn.disabled = false;
+  btn.textContent = `Importar ${count} arquivo(s) (${serPart}${formatBytes(totalBytes)})`;
+}
+
+function renderLocalImportPreview(data) {
+  state.localImportPreview = data;
+  const box = $("#import-local-preview");
+  if (!box) return;
+  box.classList.remove("hidden");
+
+  const dupPill =
+    data.duplicate_files > 0
+      ? `<span class="tag tag-warn">${data.duplicate_files} já importado(s)</span>`
+      : "";
+  const kindLabel =
+    data.series_count > 1
+      ? `${data.series_count} séries detectadas`
+      : data.series_count === 1
+      ? `1 série detectada`
+      : "Prévia";
+
+  const groupsHtml = data.series_groups
+    .map((grp, gIdx) => {
+      const allDup = grp.new_count === 0;
+      const statusBadge = allDup
+        ? `<span class="tag tag-ok">Já importada</span>`
+        : grp.existing_series_id
+        ? `<span class="tag tag-accent">Série existente</span>`
+        : `<span class="tag">Nova série</span>`;
+      const dupSub = grp.duplicate_count > 0 ? ` • ${grp.duplicate_count} duplicado(s)` : "";
+      const authorSub = grp.author ? `${esc(grp.author)} • ` : "";
+      const filesHtml = grp.items
+        .map((it) => {
+          const volTag = it.volume ? `Vol. ${esc(it.volume)}` : `Cap. ${esc(it.chapter_number)}`;
+          const dupTag = it.is_duplicate ? `<span class="tag tag-ok">Já importado</span>` : "";
+          const pageInfo = it.page_count > 0 ? `${it.page_count} págs • ` : "";
+          return `
+            <label class="import-file-row ${it.is_duplicate ? "is-dup" : ""}">
+              <input type="checkbox" name="imp-file-sel" value="${esc(it.path)}" data-group-idx="${gIdx}" data-series-key="${gIdx}" data-size-bytes="${it.size_bytes}" ${it.is_duplicate ? "disabled" : "checked"} />
+              <span class="import-file-name truncate" title="${esc(it.name)}">${esc(it.name)}</span>
+              <span class="tag">${volTag}</span>
+              <span class="small muted tabular">${pageInfo}${formatBytes(it.size_bytes)}</span>
+              ${dupTag}
+            </label>`;
+        })
+        .join("");
+
+      return `
+        <div class="import-preview-group ${allDup ? "is-dup" : ""}">
+          <div class="import-preview-group-head">
+            <label class="import-group-check">
+              <input type="checkbox" data-imp-group="${gIdx}" ${allDup ? "disabled" : "checked"} />
+              <div class="list-item-main">
+                <div class="list-item-title">${esc(grp.series_title)} ${statusBadge}</div>
+                <div class="list-item-sub">${authorSub}${grp.file_count} arquivo(s) • ${grp.total_pages} págs • ${formatBytes(grp.total_size_bytes)}${dupSub}</div>
+              </div>
+            </label>
+          </div>
+          <details class="import-preview-details"${data.series_count === 1 ? " open" : ""}>
+            <summary>Ver ${grp.file_count} arquivo(s)</summary>
+            <div class="import-preview-files">${filesHtml}</div>
+          </details>
+        </div>`;
+    })
+    .join("");
+
+  box.innerHTML = `
+    <div class="import-preview-head">
+      <div>
+        <strong>${kindLabel}</strong>
+        <span class="small muted">• ${data.new_files} novo(s) de ${data.total_files} arquivo(s) (${formatBytes(data.new_size_bytes || data.total_size_bytes)})</span>
+        ${dupPill}
+      </div>
+      <div class="btn-group">
+        <button type="button" class="btn btn-ghost btn-xs" data-imp-sel-all="1">Todas</button>
+        <button type="button" class="btn btn-ghost btn-xs" data-imp-sel-none="1">Nenhuma</button>
+      </div>
+    </div>
+    <div class="import-preview-list">${groupsHtml}</div>`;
+
+  box.querySelectorAll("[data-imp-group]").forEach((gcb) => {
+    gcb.addEventListener("change", () => {
+      const gIdx = gcb.dataset.impGroup;
+      box.querySelectorAll(`input[name="imp-file-sel"][data-group-idx="${gIdx}"]:not(:disabled)`).forEach((fcb) => {
+        fcb.checked = gcb.checked;
+      });
+      updateLocalImportSubmitButton();
+    });
+  });
+
+  box.querySelectorAll('input[name="imp-file-sel"]').forEach((fcb) => {
+    fcb.addEventListener("change", () => {
+      const gIdx = fcb.dataset.groupIdx;
+      const groupFiles = Array.from(
+        box.querySelectorAll(`input[name="imp-file-sel"][data-group-idx="${gIdx}"]:not(:disabled)`)
+      );
+      const gcb = box.querySelector(`[data-imp-group="${gIdx}"]`);
+      if (gcb && groupFiles.length) {
+        gcb.checked = groupFiles.some((el) => el.checked);
+      }
+      updateLocalImportSubmitButton();
+    });
+  });
+
+  const selAllBtn = box.querySelector("[data-imp-sel-all]");
+  const selNoneBtn = box.querySelector("[data-imp-sel-none]");
+  if (selAllBtn) {
+    selAllBtn.onclick = () => {
+      box.querySelectorAll('input[type="checkbox"]:not(:disabled)').forEach((cb) => (cb.checked = true));
+      updateLocalImportSubmitButton();
+    };
+  }
+  if (selNoneBtn) {
+    selNoneBtn.onclick = () => {
+      box.querySelectorAll('input[type="checkbox"]:not(:disabled)').forEach((cb) => (cb.checked = false));
+      updateLocalImportSubmitButton();
+    };
+  }
+
+  updateLocalImportSubmitButton();
+}
+
+async function inspectLocalImportPath(silentIfEmpty = false) {
+  const pathVal = $("#imp-local-path").value.trim();
+  const box = $("#import-local-preview");
+  if (!pathVal) {
+    resetLocalImportPreview();
+    if (!silentIfEmpty) toast("Informe ou escolha uma pasta ou arquivo local.", "error");
+    return null;
+  }
+  if (box) {
+    box.classList.remove("hidden");
+    renderInlineProgress(box, "Analisando pasta e detectando séries...", { indeterminate: true });
+  }
+  const inspectBtn = $("#btn-inspect-local");
+  if (inspectBtn) inspectBtn.disabled = true;
+  try {
+    const sid = $("#imp-series-select").value;
+    const data = await api("/api/import/local/inspect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: pathVal,
+        series_id: sid ? Number(sid) : null,
+        series_title: $("#imp-series-title").value.trim() || null,
+        chapter_number: $("#imp-ch-num").value.trim() || null,
+        volume: $("#imp-vol").value.trim() || null,
+      }),
+    });
+    renderLocalImportPreview(data);
+    return data;
+  } catch (err) {
+    state.localImportPreview = null;
+    if (box) {
+      box.classList.remove("hidden");
+      renderInlineProgress(box, `Não foi possível analisar: ${err.message}`, { error: true });
+    }
+    updateLocalImportSubmitButton();
+    return null;
+  } finally {
+    if (inspectBtn) inspectBtn.disabled = false;
+  }
+}
+
+async function attachToLocalImportJob(jobId) {
+  const btn = $("#btn-submit-local");
+  const statusEl = $("#import-status");
+  state.activeLocalImportJobId = jobId;
+  if (btn) btn.disabled = true;
+  updateLocalImportSubmitButton();
+  startJobPolling();
+
+  const cancelCurrent = async () => {
+    await api(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
+    toast("Cancelamento solicitado...");
+    loadJobs();
+  };
+
+  try {
+    const doneJob = await pollJobUntilDone(jobId, (cur) => {
+      const pct = Number.isFinite(Number(cur.progress)) ? Number(cur.progress) : null;
+      renderInlineProgress(statusEl, cur.message || "Importando do disco...", {
+        pct: pct && pct > 0 ? pct : null,
+        indeterminate: !pct || pct <= 0,
+        onCancel: cancelCurrent,
+      });
+    });
+    const meta = doneJob.result_meta || {};
+    state.lastHandledJobId = jobId;
+    renderInlineProgress(statusEl, doneJob.message || "Importação concluída!", { pct: 100 });
+    toast(doneJob.message || "Importado com sucesso!");
+    state.activeLocalImportJobId = null;
+    resetLocalImportPreview();
+    closeModal("modal-import");
+    await Promise.all([loadLibrariesAndCategories(), loadLibrary(), loadDashboard(), loadJobs()]);
+    if ((meta.series_count || 0) > 1) {
+      showLibraryGridView();
+    } else if (meta.series_id && (meta.chapters_count || 0) > 0) {
+      openSeriesDetail(meta.series_id);
+    }
+  } catch (err) {
+    state.lastHandledJobId = jobId;
+    state.activeLocalImportJobId = null;
+    const isCancel = String(err.message || "").toLowerCase().includes("cancelad");
+    renderInlineProgress(statusEl, isCancel ? "Importação cancelada." : `Erro: ${err.message}`, { error: true });
+    toast(err.message, isCancel ? "ok" : "error");
+    await Promise.all([loadLibrary(), loadDashboard(), loadJobs()]);
+    if ($("#imp-local-path").value.trim()) inspectLocalImportPath(true);
+  } finally {
+    state.activeLocalImportJobId = null;
+    updateLocalImportSubmitButton();
+  }
+}
+
 function openImportModal(preselectSeriesId = null) {
   populateSeriesSelects();
   $("#imp-series-select").value = preselectSeriesId ? String(preselectSeriesId) : "";
   $("#imp-series-title").value = "";
   $("#imp-ch-num").value = "";
   $("#imp-vol").value = "";
-  $("#import-status").textContent = "";
   $("#upload-file-summary").textContent = "";
   $("#imp-files").value = "";
+
+  const runningLocal = state.jobs.find(
+    (j) => j.kind === "local_import" && (j.status === "running" || j.status === "queued")
+  );
+  if (runningLocal) {
+    $$("[data-import-tab]").forEach((t) => t.classList.toggle("active", t.dataset.importTab === "local"));
+    $("#import-pane-upload").classList.add("hidden");
+    $("#import-pane-local").classList.remove("hidden");
+    openModal("modal-import");
+    if (state.activeLocalImportJobId !== runningLocal.id) {
+      attachToLocalImportJob(runningLocal.id);
+    }
+    return;
+  }
+
+  $("#import-status").textContent = "";
+  resetLocalImportPreview();
   openModal("modal-import");
+  if ($("#imp-local-path").value.trim() && !$("#import-pane-local").classList.contains("hidden")) {
+    inspectLocalImportPath(true);
+  }
 }
 
 $("#btn-open-import").addEventListener("click", () => openImportModal());
@@ -1929,8 +2242,28 @@ $$("[data-import-tab]").forEach((tab) => {
     const mode = tab.dataset.importTab;
     $("#import-pane-upload").classList.toggle("hidden", mode !== "upload");
     $("#import-pane-local").classList.toggle("hidden", mode !== "local");
+    if (mode === "local" && $("#imp-local-path").value.trim() && !state.localImportPreview) {
+      inspectLocalImportPath(true);
+    }
   });
 });
+
+$("#btn-inspect-local").addEventListener("click", () => inspectLocalImportPath(false));
+$("#imp-local-path").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    inspectLocalImportPath(false);
+  }
+});
+
+let impInspectTimer = null;
+const scheduleLocalReinspect = () => {
+  if (!$("#imp-local-path").value.trim() || $("#import-pane-local").classList.contains("hidden")) return;
+  clearTimeout(impInspectTimer);
+  impInspectTimer = setTimeout(() => inspectLocalImportPath(true), 350);
+};
+$("#imp-series-select").addEventListener("change", scheduleLocalReinspect);
+$("#imp-series-title").addEventListener("input", scheduleLocalReinspect);
 
 $("#imp-files").addEventListener("change", (e) => {
   const count = e.target.files.length;
@@ -1964,10 +2297,16 @@ $("#btn-submit-upload").addEventListener("click", async () => {
       }
     });
     renderInlineProgress(statusEl, "Concluído!", { pct: 100 });
-    toast(`Importado: ${res.chapters.length} capítulo(s) em "${res.series.title}"`);
+    const sc = res.series_count || 1;
+    toast(
+      sc > 1
+        ? `Importadas ${sc} séries • ${res.chapters.length} capítulo(s)!`
+        : `Importado: ${res.chapters.length} capítulo(s) em "${res.series.title}"`
+    );
     closeModal("modal-import");
-    await Promise.all([loadLibrary(), loadDashboard()]);
-    openSeriesDetail(res.series.id);
+    await Promise.all([loadLibrariesAndCategories(), loadLibrary(), loadDashboard()]);
+    if (sc > 1) showLibraryGridView();
+    else if (res.series?.id) openSeriesDetail(res.series.id);
   } catch (err) {
     renderInlineProgress(statusEl, `Erro: ${err.message}`, { error: true });
     toast(err.message, "error");
@@ -1977,12 +2316,24 @@ $("#btn-submit-upload").addEventListener("click", async () => {
 });
 
 $("#btn-submit-local").addEventListener("click", async () => {
+  if (state.activeLocalImportJobId) return;
   const path = $("#imp-local-path").value.trim();
   if (!path) { toast("Informe um caminho local.", "error"); return; }
   const btn = $("#btn-submit-local");
   const statusEl = $("#import-status");
+
+  let selectedPaths = null;
+  if (state.localImportPreview) {
+    const checked = $$('input[name="imp-file-sel"]:checked').map((cb) => cb.value);
+    if (!checked.length) {
+      toast("Selecione ao menos um arquivo novo para importar.", "error");
+      return;
+    }
+    selectedPaths = checked;
+  }
+
   btn.disabled = true;
-  renderInlineProgress(statusEl, "Escaneando e importando do disco...", { pct: 2 });
+  renderInlineProgress(statusEl, "Iniciando importação do disco...", { pct: 2 });
   try {
     const sid = $("#imp-series-select").value;
     const job = await api("/api/import/local/async", {
@@ -1996,27 +2347,16 @@ $("#btn-submit-local").addEventListener("click", async () => {
         volume: $("#imp-vol").value.trim() || null,
         language: state.prefs.default_language || "pt-BR",
         reading_direction: state.prefs.default_reading_direction || "rtl",
+        selected_paths: selectedPaths,
+        skip_duplicates: true,
       }),
     });
-    startJobPolling();
-    const doneJob = await pollJobUntilDone(job.id, (cur) => {
-      const pct = Number.isFinite(Number(cur.progress)) ? Number(cur.progress) : null;
-      renderInlineProgress(statusEl, cur.message || "Importando do disco...", {
-        pct: pct && pct > 0 ? pct : null,
-        indeterminate: !pct || pct <= 0,
-      });
-    });
-    const meta = doneJob.result_meta || {};
-    renderInlineProgress(statusEl, doneJob.message || "Importação concluída!", { pct: 100 });
-    toast(doneJob.message || "Importado com sucesso!");
-    closeModal("modal-import");
-    await Promise.all([loadLibrary(), loadDashboard(), loadJobs()]);
-    if (meta.series_id) openSeriesDetail(meta.series_id);
+    await attachToLocalImportJob(job.id);
   } catch (err) {
     renderInlineProgress(statusEl, `Erro: ${err.message}`, { error: true });
     toast(err.message, "error");
-  } finally {
     btn.disabled = false;
+    updateLocalImportSubmitButton();
   }
 });
 
@@ -2740,11 +3080,13 @@ async function loadJobs() {
   const active = state.jobs.find((j) => j.status === "running" || j.status === "queued");
 
   if (active) {
+    state.activeSidebarJobId = active.id;
     $("#sidebar-active-jobs").classList.remove("hidden");
     $("#sidebar-job-pct").textContent = `${Math.round(active.progress)}%`;
     $("#sidebar-job-bar").style.width = `${active.progress}%`;
     $("#sidebar-job-msg").textContent = active.message || active.title;
   } else {
+    state.activeSidebarJobId = null;
     $("#sidebar-active-jobs").classList.add("hidden");
   }
 
@@ -2792,12 +3134,25 @@ function startJobPolling() {
       state.jobPoller = null;
       await Promise.all([loadAllExports(), loadLibrariesAndCategories(), loadLibrary(), loadDashboard(), loadWatches()]);
       if (state.activeSeries) await openSeriesDetail(state.activeSeries.id);
-      toast("Tarefa da fila concluída!");
+      const latest = state.jobs[0];
+      if (!latest || latest.id !== state.lastHandledJobId) {
+        toast("Tarefa da fila concluída!");
+      }
     }
   }, 900);
 }
 
 $("#btn-refresh-jobs").addEventListener("click", loadJobs);
+$("#btn-sidebar-cancel-job").addEventListener("click", async () => {
+  if (!state.activeSidebarJobId) return;
+  try {
+    await api(`/api/jobs/${encodeURIComponent(state.activeSidebarJobId)}/cancel`, { method: "POST" });
+    toast("Cancelamento solicitado!");
+    loadJobs();
+  } catch (err) {
+    toast(err.message || "Não foi possível cancelar.", "error");
+  }
+});
 
 async function loadAllExports() {
   state.exports = await api("/api/exports");
@@ -3779,6 +4134,7 @@ document.addEventListener("click", async (ev) => {
   const mode = btn.dataset.pickMode === "file" ? "file" : "directory";
   const title = btn.dataset.pickTitle || "";
   const autoList = btn.dataset.pickAutoList === "true";
+  const autoInspect = btn.dataset.pickAutoInspect === "true";
   const originalLabel = btn.textContent;
   btn.disabled = true;
   btn.textContent = "Abrindo...";
@@ -3799,6 +4155,9 @@ document.addEventListener("click", async (ev) => {
       input.dispatchEvent(new Event("change", { bubbles: true }));
       if (autoList) {
         document.getElementById("btn-list-bubbles-dir")?.click();
+      }
+      if (autoInspect) {
+        inspectLocalImportPath(true);
       }
     }
   } catch (err) {

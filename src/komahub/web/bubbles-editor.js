@@ -397,12 +397,18 @@
       if (typeof window.loadJobs === "function") await window.loadJobs();
       if (typeof window.startJobPolling === "function") window.startJobPolling();
       if (listEl && typeof window.pollJobUntilDone === "function") {
+        const cancelScan = async () => {
+          await window.api(`/api/jobs/${encodeURIComponent(job.id)}/cancel`, { method: "POST" });
+          notify("Cancelamento solicitado...");
+          if (typeof window.loadJobs === "function") window.loadJobs();
+        };
         await window.pollJobUntilDone(job.id, (cur) => {
           const pct = Number.isFinite(Number(cur.progress)) ? Number(cur.progress) : null;
           if (typeof window.renderInlineProgress === "function") {
             window.renderInlineProgress(listEl, cur.message || "Detectando balões...", {
               pct: pct && pct > 0 ? pct : null,
               indeterminate: !pct || pct <= 0,
+              onCancel: cancelScan,
             });
           }
         });

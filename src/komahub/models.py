@@ -199,6 +199,8 @@ class LocalImportRequest(BaseModel):
     volume: str | None = None
     language: str = "pt-BR"
     reading_direction: ReadingDirection = ReadingDirection.RTL
+    selected_paths: list[str] | None = None
+    skip_duplicates: bool = True
 
 
 class ConvertRequest(BaseModel):

@@ -553,6 +553,7 @@ class Database:
 
     def delete_series(self, series_id: int) -> bool:
         with self.connect() as conn:
+            conn.execute("DELETE FROM imported_hashes WHERE series_id = ?", (series_id,))
             cur = conn.execute("DELETE FROM series WHERE id = ?", (series_id,))
             return cur.rowcount > 0
 
@@ -653,6 +654,7 @@ class Database:
         if not chap:
             return None
         with self.connect() as conn:
+            conn.execute("DELETE FROM imported_hashes WHERE chapter_id = ?", (chapter_id,))
             conn.execute("DELETE FROM chapters WHERE id = ?", (chapter_id,))
         return chap
 
@@ -973,12 +975,37 @@ class Database:
             results.append(item)
         return results
 
-    # ---- Watch Folder Deduplication ----
+    # ---- Watch Folder & Local Import Deduplication ----
 
     def has_imported_hash(self, fingerprint: str) -> bool:
         with self.connect() as conn:
             row = conn.execute("SELECT 1 FROM imported_hashes WHERE fingerprint = ?", (fingerprint,)).fetchone()
         return row is not None
+
+    def has_active_imported_hash(self, fingerprint: str) -> bool:
+        """Return True only if the fingerprint was imported AND its target chapter/series still exists."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT series_id, chapter_id FROM imported_hashes WHERE fingerprint = ?",
+                (fingerprint,),
+            ).fetchone()
+            if not row:
+                return False
+            chap_id = row["chapter_id"]
+            ser_id = row["series_id"]
+            if chap_id is not None:
+                exists = conn.execute("SELECT 1 FROM chapters WHERE id = ?", (int(chap_id),)).fetchone()
+                if exists:
+                    return True
+                conn.execute("DELETE FROM imported_hashes WHERE fingerprint = ?", (fingerprint,))
+                return False
+            if ser_id is not None:
+                exists = conn.execute("SELECT 1 FROM series WHERE id = ?", (int(ser_id),)).fetchone()
+                if exists:
+                    return True
+                conn.execute("DELETE FROM imported_hashes WHERE fingerprint = ?", (fingerprint,))
+                return False
+        return True
 
     def record_imported_hash(
         self,
@@ -991,7 +1018,7 @@ class Database:
         with self.connect() as conn:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO imported_hashes (fingerprint, source_path, series_id, chapter_id, imported_at)
+                INSERT OR REPLACE INTO imported_hashes (fingerprint, source_path, series_id, chapter_id, imported_at)
                 VALUES (?, ?, ?, ?, ?)
                 """,
                 (fingerprint, source_path, series_id, chapter_id, now),

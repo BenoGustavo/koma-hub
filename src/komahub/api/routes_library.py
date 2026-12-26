@@ -36,6 +36,7 @@ from komahub.services.importer import (
     import_archive_file,
     import_image_bytes_as_chapter,
     import_local_path,
+    inspect_local_path,
 )
 from komahub.services.metadata import apply_metadata_to_series, search_anilist_manga
 from komahub.services.page_editor import (
@@ -269,6 +270,25 @@ def delete_chapter(request: Request, chapter_id: int):
     return {"deleted": True, "chapter_id": chapter_id}
 
 
+@router.post("/import/local/inspect")
+def inspect_local_import_path(request: Request, payload: LocalImportRequest):
+    reject_unc(payload.path)
+    _, db = _ctx(request)
+    try:
+        return inspect_local_path(
+            db,
+            payload.path,
+            series_id=payload.series_id,
+            series_title=payload.series_title,
+            chapter_number=payload.chapter_number,
+            volume=payload.volume,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/import/local")
 def import_from_local_path(request: Request, payload: LocalImportRequest):
     settings, db = _ctx(request)
@@ -283,6 +303,8 @@ def import_from_local_path(request: Request, payload: LocalImportRequest):
             volume=payload.volume,
             language=payload.language,
             reading_direction=payload.reading_direction.value,
+            selected_paths=payload.selected_paths,
+            skip_duplicates=payload.skip_duplicates,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -329,18 +351,22 @@ async def import_uploaded_files(
             image_uploads.append((fname, await f.read()))
 
     imported_chapters: list[dict[str, Any]] = []
+    series_by_id: dict[int, dict[str, Any]] = {}
     final_series: dict[str, Any] | None = None
 
     try:
         for idx, arch in enumerate(archive_files, start=1):
-            tmp_path = settings.tmp_dir / f"upload_{idx}_{Path(arch.filename or 'arch.cbz').name}"
+            orig_name = Path(arch.filename or "arch.cbz").name
+            tmp_dir = settings.tmp_dir / f"upload_{idx}_{id(arch)}"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            tmp_path = tmp_dir / orig_name
             tmp_path.write_bytes(await arch.read())
             try:
                 ser, ch = import_archive_file(
                     settings,
                     db,
                     tmp_path,
-                    series_id=series_id or (int(final_series["id"]) if final_series else None),
+                    series_id=series_id,
                     series_title=series_title or None,
                     chapter_number=(chapter_number if len(archive_files) == 1 and chapter_number else None),
                     chapter_title=chapter_title,
@@ -350,9 +376,10 @@ async def import_uploaded_files(
                     reading_direction=reading_direction,
                 )
                 final_series = ser
+                series_by_id[int(ser["id"])] = ser
                 imported_chapters.append(ch)
             finally:
-                tmp_path.unlink(missing_ok=True)
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
         if image_uploads:
             ser, ch = import_image_bytes_as_chapter(
@@ -369,6 +396,7 @@ async def import_uploaded_files(
                 reading_direction=reading_direction,
             )
             final_series = ser
+            series_by_id[int(ser["id"])] = ser
             imported_chapters.append(ch)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -376,7 +404,13 @@ async def import_uploaded_files(
     if not imported_chapters or not final_series:
         raise HTTPException(status_code=400, detail="Envie imagens (PNG/JPG/WebP) ou arquivos CBZ/ZIP/EPUB/PDF.")
 
-    return {"series": final_series, "chapters": imported_chapters}
+    series_list = [db.get_series(sid) or s for sid, s in series_by_id.items()]
+    return {
+        "series": series_list[0] if series_list else final_series,
+        "chapters": imported_chapters,
+        "series_list": series_list,
+        "series_count": len(series_list),
+    }
 
 
 @router.get("/metadata/anilist", response_model=list[MetadataCandidate])

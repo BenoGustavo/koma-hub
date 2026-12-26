@@ -31,7 +31,12 @@ from komahub.services.bubbles import (
 )
 from komahub.services.converter import convert_and_export
 from komahub.services.imaging import make_cover_thumbnail
-from komahub.services.importer import import_archive_file, import_image_bytes_as_chapter, import_local_path
+from komahub.services.importer import (
+    ImportCancelledError,
+    import_archive_file,
+    import_image_bytes_as_chapter,
+    import_local_path,
+)
 
 
 def _utc_now() -> str:
@@ -606,7 +611,7 @@ class JobManager:
         return job
 
     def submit_local_import(self, req: LocalImportRequest) -> JobOut:
-        """Enqueue a local disk import with live progress tracking."""
+        """Enqueue a local disk import with live byte-weighted progress, dedup, and cancellation."""
         target = Path(req.path).expanduser().resolve()
         if not target.exists():
             raise FileNotFoundError(f"Caminho não encontrado: {target}")
@@ -619,7 +624,7 @@ class JobManager:
         def runner() -> None:
             if cancel_ev.is_set():
                 return
-            self._update_job(job.id, status="running", progress=1.0, message=f"Escaneando {target.name}...")
+            self._update_job(job.id, status="running", progress=1.0, message=f"Analisando {target.name}...")
             try:
                 def on_progress(done: int, total: int, msg: str) -> None:
                     if cancel_ev.is_set():
@@ -637,27 +642,51 @@ class JobManager:
                     volume=req.volume,
                     language=req.language,
                     reading_direction=req.reading_direction.value,
+                    selected_paths=req.selected_paths,
+                    skip_duplicates=req.skip_duplicates,
                     progress_cb=on_progress,
+                    cancel_cb=cancel_ev.is_set,
                 )
                 if cancel_ev.is_set():
                     raise JobCancelledError()
-                ser = res["series"]
-                chaps = res["chapters"]
+                ser = res.get("series")
+                chaps = res.get("chapters") or []
+                series_list = res.get("series_list") or ([ser] if ser else [])
+                series_count = int(res.get("series_count") or len(series_list))
+                skipped_count = int(res.get("skipped_count") or 0)
+                errors = res.get("errors") or []
+
+                skip_note = f" ({skipped_count} já na biblioteca)" if skipped_count > 0 else ""
+                err_note = f" • {len(errors)} erro(s)" if errors else ""
+                if len(chaps) == 0 and skipped_count > 0:
+                    done_msg = f"Tudo já estava importado ({skipped_count} arquivo(s) pulado(s))."
+                elif series_count > 1:
+                    done_msg = f"Importadas {series_count} séries • {len(chaps)} capítulo(s){skip_note}{err_note}."
+                elif ser:
+                    done_msg = f"Importado: {len(chaps)} capítulo(s) em \"{ser['title']}\"{skip_note}{err_note}."
+                else:
+                    done_msg = f"Importados {len(chaps)} capítulo(s){skip_note}{err_note}."
+
                 self._update_job(
                     job.id,
                     status="completed",
-                    current_step=len(chaps),
+                    current_step=max(1, len(chaps)),
                     total_steps=max(1, len(chaps)),
                     progress=100.0,
-                    message=f"Importado: {len(chaps)} capítulo(s) em \"{ser['title']}\".",
+                    message=done_msg,
                     result_meta={
-                        "series_id": int(ser["id"]),
-                        "series_title": ser["title"],
+                        "series_id": int(ser["id"]) if ser else None,
+                        "series_title": ser["title"] if ser else "",
+                        "series_count": series_count,
+                        "series_ids": [int(s["id"]) for s in series_list if s],
+                        "series_titles": [s["title"] for s in series_list if s],
                         "chapters_count": len(chaps),
+                        "skipped_count": skipped_count,
+                        "errors_count": len(errors),
                     },
                 )
-            except JobCancelledError:
-                self._update_job(job.id, status="cancelled", message="Importação cancelada.")
+            except (JobCancelledError, ImportCancelledError):
+                self._update_job(job.id, status="cancelled", message="Importação cancelada pelo usuário.")
             except Exception as exc:
                 self._update_job(job.id, status="failed", error=str(exc), message=f"Falha: {exc}")
 
