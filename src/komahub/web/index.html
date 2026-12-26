@@ -5,72 +5,96 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>KomaHub — Biblioteca de Mangás</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg" />
-  <link rel="stylesheet" href="/static/design-system.css" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/design-system.css?v=1.3.2" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.3.2" />
 </head>
 <body>
-  <div class="app-shell">
+  <a href="#main-content" class="skip-link">Pular para o conteúdo principal</a>
+  <div class="app-shell" id="app-shell">
+    <!-- COMPACT MOBILE TOP BAR (<= 980px) -->
+    <header class="mobile-topbar">
+      <div class="mobile-topbar-left">
+        <button type="button" class="btn btn-secondary btn-icon" id="btn-mobile-menu" aria-label="Abrir menu de navegação" aria-expanded="false" aria-controls="app-sidebar">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div class="mobile-topbar-brand">
+          <img src="/static/logo.svg" alt="" aria-hidden="true" />
+          <span class="truncate" id="mobile-brand-name">KomaHub</span>
+        </div>
+      </div>
+      <div class="btn-group">
+        <button type="button" class="btn btn-secondary btn-icon" id="btn-mobile-cmdk" aria-label="Abrir busca rápida">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </button>
+        <button type="button" class="btn btn-secondary btn-icon" id="btn-mobile-theme" aria-label="Alternar tema">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
+
     <!-- SIDEBAR -->
-    <aside class="sidebar">
+    <aside class="sidebar" id="app-sidebar" aria-label="Navegação principal">
       <div class="brand">
         <img src="/static/logo.svg" alt="KomaHub" class="brand-logo" />
         <div style="min-width:0;">
           <div class="brand-name"><span id="brand-display-name" class="truncate">KomaHub</span> <span class="ver-tag">1.3.1</span></div>
           <div class="brand-sub">Sua biblioteca de mangás</div>
         </div>
+        <button type="button" class="icon-btn sidebar-close-btn" id="btn-close-mobile-menu" aria-label="Fechar menu de navegação">&times;</button>
       </div>
 
       <button type="button" class="cmdk-trigger" id="btn-open-cmdk" title="Abrir busca rápida e comandos">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <span>Ir para...</span>
         <kbd>Ctrl+K</kbd>
       </button>
 
       <div class="nav-section-label">Acervo</div>
-      <nav class="nav">
-        <button class="nav-item active" data-view="library">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+      <nav class="nav" aria-label="Acervo">
+        <button type="button" class="nav-item active" data-view="library" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
           <span>Biblioteca</span>
           <span class="nav-badge" id="nav-series-count">0</span>
         </button>
-        <button class="nav-item" data-view="converter">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1M5.6 18.4l2.1-2.1m8.6-8.6 2.1-2.1"/><circle cx="12" cy="12" r="4"/></svg>
+        <button type="button" class="nav-item" data-view="converter">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1M5.6 18.4l2.1-2.1m8.6-8.6 2.1-2.1"/><circle cx="12" cy="12" r="4"/></svg>
           <span>Estúdio E-Ink</span>
           <span class="nav-badge" id="nav-exports-count">0</span>
         </button>
-        <button class="nav-item" data-view="lists">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+        <button type="button" class="nav-item" data-view="lists">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
           <span>Listas &amp; Stats</span>
         </button>
       </nav>
 
       <div class="nav-section-label">Conectar</div>
-      <nav class="nav">
-        <button class="nav-item" data-view="explore">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+      <nav class="nav" aria-label="Conectar">
+        <button type="button" class="nav-item" data-view="explore">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
           <span>Explorar &amp; Fontes</span>
           <span class="nav-badge" id="nav-plugins-count">0</span>
         </button>
-        <button class="nav-item" data-view="koreader">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2.5"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
+        <button type="button" class="nav-item" data-view="koreader">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2.5"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
           <span>KOReader &amp; Sync</span>
         </button>
       </nav>
 
       <div class="nav-section-label">Sistema</div>
-      <nav class="nav">
-        <button class="nav-item" data-view="settings">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      <nav class="nav" aria-label="Sistema">
+        <button type="button" class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
           <span>Configurações</span>
         </button>
       </nav>
 
-      <div id="sidebar-active-jobs" class="sidebar-jobs hidden">
+      <div id="sidebar-active-jobs" class="sidebar-jobs hidden" role="status" aria-live="polite">
         <div class="row-between small">
           <strong class="accent-text">Fila ativa</strong>
           <div class="btn-group" style="gap:4px;">
             <span id="sidebar-job-pct" class="tabular">0%</span>
-            <button type="button" class="btn btn-ghost btn-xs" id="btn-sidebar-cancel-job" title="Cancelar tarefa ativa" style="padding:1px 6px;">&times;</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-sidebar-cancel-job" title="Cancelar tarefa ativa" aria-label="Cancelar tarefa ativa" style="padding:1px 6px;">&times;</button>
           </div>
         </div>
         <div class="progress-track"><div class="progress-fill" id="sidebar-job-bar" style="width:0%"></div></div>
@@ -79,16 +103,16 @@
 
       <div class="sidebar-bottom">
         <div class="profile-bar">
-          <select id="profile-select" class="input input-compact" title="Perfil local ativo"></select>
-          <button class="btn btn-secondary btn-icon" id="btn-add-profile" title="Criar novo perfil local">+</button>
-          <button class="btn btn-secondary btn-icon" id="btn-quick-theme" title="Alternar tema (Sumi / Washi / E-Ink)">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <select id="profile-select" class="input input-compact" title="Perfil local ativo" aria-label="Perfil local ativo"></select>
+          <button type="button" class="btn btn-secondary btn-icon" id="btn-add-profile" title="Criar novo perfil local" aria-label="Criar novo perfil local">+</button>
+          <button type="button" class="btn btn-secondary btn-icon" id="btn-quick-theme" title="Alternar tema (Sumi / Washi / E-Ink)" aria-label="Alternar tema visual">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           </button>
         </div>
 
         <div class="sidebar-footer">
           <div class="status-pill">
-            <span class="status-left"><span class="dot"></span><span>Catálogo + Sync ativos</span></span>
+            <span class="status-left"><span class="dot" aria-hidden="true"></span><span>Catálogo + Sync ativos</span></span>
             <span class="subtle small" id="sidebar-theme-label">Sumi</span>
           </div>
           <div class="mini-url" id="sidebar-opds-url">Carregando...</div>
@@ -97,23 +121,23 @@
     </aside>
 
     <!-- MAIN WORKSPACE -->
-    <main class="main">
+    <main class="main" id="main-content" tabindex="-1">
       <!-- ==================== VIEW 1: LIBRARY ==================== -->
       <section class="view active" id="view-library">
-        <header class="view-header">
+        <header class="view-header" id="library-view-header">
           <div>
             <h1>Biblioteca</h1>
             <p>Seu acervo local pronto para ler na Web, no KOReader ou converter para E-Ink.</p>
           </div>
           <div class="header-actions">
-            <input type="search" id="library-search" class="input" placeholder="Buscar séries..." />
-            <button class="btn btn-secondary" id="btn-toggle-filters">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            <input type="search" id="library-search" class="input" placeholder="Buscar séries..." aria-label="Buscar séries na biblioteca" />
+            <button type="button" class="btn btn-secondary" id="btn-toggle-filters" aria-expanded="false" aria-controls="library-filters-bar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
               <span>Filtros</span>
               <span class="tag tag-accent hidden" id="active-filter-badge">0</span>
             </button>
-            <button class="btn btn-ghost" id="btn-scan-watch" title="Importar arquivos novos da pasta monitorada">Escanear Pasta</button>
-            <button class="btn btn-primary" id="btn-open-import">+ Importar</button>
+            <button type="button" class="btn btn-ghost" id="btn-scan-watch" title="Importar arquivos novos da pasta monitorada">Escanear Pasta</button>
+            <button type="button" class="btn btn-primary" id="btn-open-import">+ Importar</button>
           </div>
         </header>
 
@@ -162,20 +186,20 @@
           <div class="filter-row">
             <span class="filter-label">Refinar</span>
             <div class="btn-group">
-              <select id="filter-read-status" class="input input-compact">
+              <select id="filter-read-status" class="input input-compact" aria-label="Filtrar por estado de leitura">
                 <option value="all">Leitura: Todos</option>
                 <option value="unread">Não lidos</option>
                 <option value="reading">Lendo</option>
                 <option value="completed">Concluídos</option>
               </select>
-              <select id="filter-series-status" class="input input-compact">
+              <select id="filter-series-status" class="input input-compact" aria-label="Filtrar por status da série">
                 <option value="">Status: Todos</option>
                 <option value="ongoing">Em andamento</option>
                 <option value="completed">Finalizado</option>
                 <option value="hiatus">Hiato</option>
                 <option value="unknown">Desconhecido</option>
               </select>
-              <select id="filter-sort" class="input input-compact">
+              <select id="filter-sort" class="input input-compact" aria-label="Ordenar séries">
                 <option value="updated_desc">Ordenar: Recentes</option>
                 <option value="title_asc">Título A–Z</option>
                 <option value="title_desc">Título Z–A</option>
@@ -208,10 +232,19 @@
             <button type="button" class="btn btn-secondary btn-xs" data-bulk-act="mark_read">Marcar Lidas</button>
             <button type="button" class="btn btn-secondary btn-xs" data-bulk-act="mark_unread">Não Lidas</button>
             <button type="button" class="btn btn-secondary btn-xs" data-bulk-act="favorite">&#9733; Favoritar</button>
-            <select id="bulk-library-select" class="input input-compact" title="Mover para biblioteca"></select>
+            <select id="bulk-library-select" class="input input-compact" title="Mover para biblioteca" aria-label="Biblioteca de destino"></select>
             <button type="button" class="btn btn-secondary btn-xs" id="btn-bulk-move-lib">Mover</button>
             <button type="button" class="btn btn-danger btn-xs" data-bulk-act="delete">Excluir</button>
             <button type="button" class="btn btn-ghost btn-xs" id="btn-bulk-cancel">Cancelar</button>
+          </div>
+        </div>
+
+        <!-- NO-RESULTS FILTER STATE -->
+        <div id="library-no-results" class="empty-state hidden">
+          <h3>Nenhuma série encontrada</h3>
+          <p class="muted" id="library-no-results-msg">Nenhuma obra corresponde à busca ou aos filtros ativos.</p>
+          <div class="btn-group mt-16" style="justify-content:center;">
+            <button type="button" class="btn btn-primary" id="btn-no-results-clear">Limpar filtros e busca</button>
           </div>
         </div>
 
@@ -220,15 +253,15 @@
           <h3>Bem-vindo ao KomaHub</h3>
           <p class="muted">Escolha como prefere começar sua biblioteca local de mangás e quadrinhos.</p>
           <div class="onboarding-cards">
-            <div class="onboarding-card" id="btn-empty-import">
+            <div class="onboarding-card" id="btn-empty-import" role="button" tabindex="0">
               <strong>1. Importar arquivos do PC</strong>
               <span>Arraste .cbz, .cb7, .cbr, .epub, .pdf ou aponte para uma pasta local.</span>
             </div>
-            <div class="onboarding-card" data-jump="explore">
+            <div class="onboarding-card" data-jump="explore" role="button" tabindex="0">
               <strong>2. Conectar Komga / OPDS / Fontes</strong>
               <span>Importe direto de servidores locais, catálogos OPDS ou conectores abertos.</span>
             </div>
-            <div class="onboarding-card" data-jump="koreader">
+            <div class="onboarding-card" data-jump="koreader" role="button" tabindex="0">
               <strong>3. Parear KOReader / Kobo / Kindle</strong>
               <span>Escaneie o QR Code OPDS e converta capítulos otimizados para E-Ink.</span>
             </div>
@@ -238,15 +271,20 @@
         <!-- SERIES DETAIL PANEL -->
         <div id="series-detail" class="hidden">
           <div class="detail-topbar">
-            <button class="btn btn-ghost btn-sm" id="btn-back-library">&larr; Biblioteca</button>
+            <nav class="detail-breadcrumb" aria-label="Navegação da série">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-back-library">&larr; Biblioteca</button>
+              <span class="detail-breadcrumb-sep" aria-hidden="true">/</span>
+              <span class="detail-breadcrumb-cur truncate" id="detail-breadcrumb-title"></span>
+            </nav>
             <div class="detail-actions">
-              <button class="btn btn-secondary btn-sm" id="btn-detail-edit">Editar</button>
-              <button class="btn btn-secondary btn-sm" id="btn-detail-toggle-read">Marcar Lida</button>
-              <button class="btn btn-secondary btn-sm" id="btn-detail-add-list">+ Lista</button>
-              <button class="btn btn-secondary btn-sm" id="btn-detail-health">Auditar</button>
-              <button class="btn btn-secondary btn-sm" id="btn-detail-anilist">AniList</button>
-              <button class="btn btn-primary btn-sm" id="btn-detail-convert">Estúdio E-Ink</button>
-              <button class="btn btn-danger btn-sm" id="btn-detail-delete">Excluir</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-edit">Editar</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-toggle-read">Marcar Lida</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-add-list">+ Lista</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-health">Auditar</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-anilist" title="Buscar capa oficial, sinopse e metadados online (AniList)">Capa &amp; Dados</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-convert">Estúdio E-Ink</button>
+              <span class="detail-actions-sep" aria-hidden="true"></span>
+              <button type="button" class="btn btn-danger btn-sm" id="btn-detail-delete">Excluir</button>
             </div>
           </div>
 
@@ -294,14 +332,16 @@
                   <label class="small muted" for="vol-cpv-input">Capítulos por volume:</label>
                   <input type="number" id="vol-cpv-input" class="input input-compact" style="width:74px;" min="1" max="50" value="8" />
                   <button type="button" class="btn btn-secondary btn-sm" id="btn-vol-auto-assign">Organizar Volumes</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-vol-auto-covers" title="Busca e define automaticamente as capas oficiais de todos os volumes online">Buscar Capas (Lote)</button>
                   <span class="small muted" id="vol-suggestion-hint"></span>
                 </div>
                 <div class="btn-group">
                   <label class="toggle small" title="Detecta balões para leitura guiada no KOReader"><input type="checkbox" id="vol-generate-bubbles" /><span>Gerar mapa de balões IA</span></label>
-                  <button type="button" class="btn btn-primary btn-sm" id="btn-vol-export-complete" title="Gera arquivos apenas dos volumes já completos">Gerar Volumes Fechados</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-vol-export-complete" title="Gera arquivos apenas dos volumes já completos">Gerar Volumes Fechados</button>
                   <button type="button" class="btn btn-ghost btn-sm" id="btn-vol-export-all" title="Gera arquivos de todos os volumes">Gerar Todos</button>
                 </div>
               </div>
+              <div id="vol-covers-status" class="inline-status mb-12"></div>
               <div id="vol-unassigned-banner" class="vol-banner mb-12 hidden"></div>
               <div id="detail-volumes-grid" class="volume-grid"></div>
             </div>
@@ -576,9 +616,9 @@
               <a href="/opds/reading-lists" target="_blank" class="btn btn-ghost btn-xs">Feed OPDS</a>
             </div>
             <div class="form-row">
-              <div class="form-group"><input type="text" id="rl-name" class="input" placeholder="Nome da lista (ex: Ordem Cronológica)" /></div>
-              <div class="form-group"><input type="text" id="rl-desc" class="input" placeholder="Descrição (opcional)" /></div>
-              <div class="form-group" style="flex:0 0 auto;"><button class="btn btn-primary" id="btn-create-rl">+ Criar Lista</button></div>
+              <div class="form-group"><input type="text" id="rl-name" class="input" placeholder="Nome da lista (ex: Ordem Cronológica)" aria-label="Nome da nova lista de leitura" /></div>
+              <div class="form-group"><input type="text" id="rl-desc" class="input" placeholder="Descrição (opcional)" aria-label="Descrição da nova lista de leitura" /></div>
+              <div class="form-group" style="flex:0 0 auto;"><button type="button" class="btn btn-primary" id="btn-create-rl">+ Criar Lista</button></div>
             </div>
             <div id="reading-lists-container" class="list-stack"></div>
           </div>
@@ -657,8 +697,8 @@
             <div class="card-header">
               <h3 id="active-connector-name">Conector</h3>
               <div class="header-actions">
-                <input type="search" id="connector-search-input" class="input" placeholder="Pesquisar obras neste conector..." />
-                <button class="btn btn-primary" id="btn-connector-search">Buscar</button>
+                <input type="search" id="connector-search-input" class="input" placeholder="Pesquisar obras neste conector..." aria-label="Pesquisar obras neste conector" />
+                <button type="button" class="btn btn-primary" id="btn-connector-search">Buscar</button>
               </div>
             </div>
             <div id="connector-results" class="opds-grid"></div>
@@ -701,7 +741,15 @@
             </div>
             <div class="form-row">
               <div class="form-group"><label for="opds-user">Usuário (opcional)</label><input type="text" id="opds-user" class="input" /></div>
-              <div class="form-group"><label for="opds-pass">Senha (opcional)</label><input type="password" id="opds-pass" class="input" /></div>
+              <div class="form-group">
+                <label for="opds-pass">Senha (opcional)</label>
+                <div class="password-field-wrap">
+                  <input type="password" id="opds-pass" class="input" autocomplete="current-password" />
+                  <button type="button" class="password-toggle-btn" data-toggle-password="opds-pass" aria-label="Mostrar senha" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                  </button>
+                </div>
+              </div>
               <div class="form-group align-end">
                 <button class="btn btn-primary" id="btn-save-opds">Salvar</button>
                 <button class="btn btn-secondary" id="btn-quick-browse-opds">Abrir</button>
@@ -940,17 +988,17 @@ class MeuConector(BaseConnector):
                 </div>
               </div>
               <div class="setting-row">
-                <div class="setting-row-info">
+                <label class="setting-row-info" for="set-show-stats">
                   <strong>Mostrar resumo de métricas na Biblioteca</strong>
                   <span>Exibe os cartões de séries, capítulos, páginas e economia E-Ink no topo.</span>
-                </div>
+                </label>
                 <input type="checkbox" id="set-show-stats" style="width:18px;height:18px;accent-color:var(--accent);" />
               </div>
               <div class="setting-row">
-                <div class="setting-row-info">
+                <label class="setting-row-info" for="set-default-dir">
                   <strong>Direção padrão para novas séries</strong>
                   <span>Usado ao importar obras novas sem metadado explícito.</span>
-                </div>
+                </label>
                 <select id="set-default-dir" class="input input-compact">
                   <option value="rtl">Mangá (RTL)</option>
                   <option value="ltr">Ocidental (LTR)</option>
@@ -965,10 +1013,10 @@ class MeuConector(BaseConnector):
           <div class="card" style="max-width:760px;">
             <h3>Padrões do Leitor Web Pro</h3>
             <div class="setting-row">
-              <div class="setting-row-info">
+              <label class="setting-row-info" for="set-reader-mode">
                 <strong>Modo de leitura padrão</strong>
                 <span>Aplicado automaticamente ao abrir qualquer capítulo sem progresso prévio.</span>
-              </div>
+              </label>
               <select id="set-reader-mode" class="input input-compact">
                 <option value="rtl">Mangá (RTL)</option>
                 <option value="panel_rtl">Guided Panel View (RTL)</option>
@@ -978,10 +1026,10 @@ class MeuConector(BaseConnector):
               </select>
             </div>
             <div class="setting-row">
-              <div class="setting-row-info">
+              <label class="setting-row-info" for="set-reader-fit">
                 <strong>Ajuste de zoom padrão</strong>
                 <span>Controla como cada página ocupa a tela do navegador.</span>
-              </div>
+              </label>
               <select id="set-reader-fit" class="input input-compact">
                 <option value="fit-height">Ajustar Altura</option>
                 <option value="fit-width">Ajustar Largura</option>
@@ -989,10 +1037,10 @@ class MeuConector(BaseConnector):
               </select>
             </div>
             <div class="setting-row">
-              <div class="setting-row-info">
+              <label class="setting-row-info" for="set-reader-filter">
                 <strong>Filtro visual padrão</strong>
                 <span>Sépia ou alto contraste estilo E-Ink para reduzir cansaço visual.</span>
-              </div>
+              </label>
               <select id="set-reader-filter" class="input input-compact">
                 <option value="none">Cor Normal</option>
                 <option value="sepia">Sépia</option>
@@ -1000,10 +1048,10 @@ class MeuConector(BaseConnector):
               </select>
             </div>
             <div class="setting-row">
-              <div class="setting-row-info">
+              <label class="setting-row-info" for="set-reader-autonext">
                 <strong>Avançar automaticamente para o próximo capítulo</strong>
                 <span>Passa para o capítulo seguinte ao avançar depois da última página.</span>
-              </div>
+              </label>
               <input type="checkbox" id="set-reader-autonext" style="width:18px;height:18px;accent-color:var(--accent);" />
             </div>
           </div>
@@ -1050,24 +1098,24 @@ class MeuConector(BaseConnector):
               <div id="bubbles-ai-status-card" class="bubbles-status-card mb-12">Verificando GPU e pacotes de IA...</div>
               <div id="bubbles-cuda-warning" class="bubbles-cuda-warning hidden mb-12"></div>
               <div class="setting-row">
-                <div class="setting-row-info">
+                <label class="setting-row-info" for="pref-generate-bubbles">
                   <strong>Gerar mapa de balões ao exportar CBZ</strong>
                   <span>Define o padrão para Estúdio E-Ink, Volumes e Watch Folder.</span>
-                </div>
+                </label>
                 <input type="checkbox" id="pref-generate-bubbles" style="width:18px;height:18px;accent-color:var(--accent);" />
               </div>
               <div class="setting-row">
-                <div class="setting-row-info">
+                <label class="setting-row-info" for="pref-bubble-confidence">
                   <strong>Confiança mínima da detecção</strong>
                   <span>Valores menores detectam mais balões; padrão recomendado: 0.35.</span>
-                </div>
+                </label>
                 <input type="number" id="pref-bubble-confidence" class="input input-compact" style="width:84px;" min="0.05" max="0.95" step="0.05" value="0.35" />
               </div>
               <div class="setting-row">
-                <div class="setting-row-info">
+                <label class="setting-row-info" for="pref-bubble-free-text">
                   <strong>Incluir texto livre / falas sem balão</strong>
                   <span>Inclui caixas <code>text_free</code> além de balões de diálogo.</span>
-                </div>
+                </label>
                 <input type="checkbox" id="pref-bubble-free-text" style="width:18px;height:18px;accent-color:var(--accent);" />
               </div>
             </div>
@@ -1184,26 +1232,26 @@ class MeuConector(BaseConnector):
 
   <!-- COMMAND PALETTE (Ctrl+K) -->
   <div class="modal-backdrop hidden" id="modal-cmdk">
-    <div class="modal modal-cmdk">
+    <div class="modal modal-cmdk" role="dialog" aria-modal="true" aria-label="Busca rápida e comandos">
       <div class="cmdk-input-wrap">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-tertiary)"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        <input type="text" id="cmdk-input" class="cmdk-input" placeholder="Ir para uma série, tela ou mudar tema..." autocomplete="off" />
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-tertiary)" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="text" id="cmdk-input" class="cmdk-input" placeholder="Ir para uma série, tela ou mudar tema..." aria-label="Buscar série ou comando" autocomplete="off" />
         <kbd>ESC</kbd>
       </div>
-      <div id="cmdk-results" class="cmdk-list"></div>
+      <div id="cmdk-results" class="cmdk-list" role="listbox" aria-label="Resultados de comandos"></div>
     </div>
   </div>
 
   <!-- MODAL: IMPORT -->
   <div class="modal-backdrop hidden" id="modal-import">
-    <div class="modal modal-lg">
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-import-title">
       <div class="modal-header">
-        <h3>Importar para Biblioteca</h3>
-        <button class="icon-btn" data-close-modal="modal-import">&times;</button>
+        <h3 id="modal-import-title">Importar para Biblioteca</h3>
+        <button type="button" class="icon-btn" data-close-modal="modal-import" aria-label="Fechar janela de importação">&times;</button>
       </div>
-      <div class="tabs">
-        <button class="tab active" data-import-tab="upload">Upload (CBZ / CB7 / CBR / EPUB / PDF)</button>
-        <button class="tab" data-import-tab="local">Pasta ou Arquivo Local</button>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab active" role="tab" aria-selected="true" data-import-tab="upload">Upload (CBZ / CB7 / CBR / EPUB / PDF)</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-import-tab="local">Pasta ou Arquivo Local</button>
       </div>
       <div class="modal-body">
         <div class="form-row">
@@ -1223,7 +1271,7 @@ class MeuConector(BaseConnector):
 
         <div id="import-pane-upload">
           <div class="dropzone" id="upload-dropzone">
-            <input type="file" id="imp-files" multiple accept=".cbz,.zip,.cb7,.cbr,.epub,.pdf,.png,.jpg,.jpeg,.webp" />
+            <input type="file" id="imp-files" multiple accept=".cbz,.zip,.cb7,.cbr,.epub,.pdf,.png,.jpg,.jpeg,.webp" aria-label="Escolher arquivos de mangá para enviar" />
             <div class="dropzone-label">
               <strong>Clique ou arraste arquivos aqui</strong>
               <span class="muted">Aceita .cbz, .cb7, .cbr, .zip, .epub, .pdf ou lotes de imagens</span>
@@ -1255,17 +1303,17 @@ class MeuConector(BaseConnector):
 
   <!-- MODAL: VISUAL CHAPTER PAGE EDITOR -->
   <div class="modal-backdrop hidden" id="modal-page-editor">
-    <div class="modal modal-xl">
+    <div class="modal modal-xl" role="dialog" aria-modal="true" aria-labelledby="editor-title">
       <div class="modal-header">
         <div>
           <h3 id="editor-title">Editor Visual de Páginas</h3>
           <div class="small muted" id="editor-subtitle"></div>
         </div>
         <div class="btn-group">
-          <button class="btn btn-secondary btn-xs" id="btn-editor-select-blanks">Marcar Em Branco</button>
-          <button class="btn btn-danger btn-xs" id="btn-editor-delete-sel">Excluir Marcadas</button>
-          <button class="btn btn-primary btn-xs" id="btn-editor-save-order">Salvar Ordem</button>
-          <button class="icon-btn" data-close-modal="modal-page-editor">&times;</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-editor-select-blanks">Marcar Em Branco</button>
+          <button type="button" class="btn btn-danger btn-xs" id="btn-editor-delete-sel">Excluir Marcadas</button>
+          <button type="button" class="btn btn-primary btn-xs" id="btn-editor-save-order">Salvar Ordem</button>
+          <button type="button" class="icon-btn" data-close-modal="modal-page-editor" aria-label="Fechar editor de páginas">&times;</button>
         </div>
       </div>
       <div class="modal-body">
@@ -1276,15 +1324,15 @@ class MeuConector(BaseConnector):
 
   <!-- MODAL: ANILIST METADATA -->
   <div class="modal-backdrop hidden" id="modal-anilist">
-    <div class="modal modal-lg">
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-anilist-title">
       <div class="modal-header">
-        <h3>Buscar Metadados (AniList)</h3>
-        <button class="icon-btn" data-close-modal="modal-anilist">&times;</button>
+        <h3 id="modal-anilist-title">Buscar Metadados (AniList)</h3>
+        <button type="button" class="icon-btn" data-close-modal="modal-anilist" aria-label="Fechar busca no AniList">&times;</button>
       </div>
       <div class="modal-body">
         <div class="header-actions mb-12">
-          <input type="search" id="anilist-query" class="input grow-1" placeholder="Nome do mangá..." />
-          <button class="btn btn-primary" id="btn-anilist-search">Buscar</button>
+          <input type="search" id="anilist-query" class="input grow-1" placeholder="Nome do mangá..." aria-label="Nome do mangá para buscar no AniList" />
+          <button type="button" class="btn btn-primary" id="btn-anilist-search">Buscar</button>
         </div>
         <div id="anilist-results" class="list-stack"></div>
       </div>
@@ -1293,44 +1341,48 @@ class MeuConector(BaseConnector):
 
   <!-- MODAL: FULL WEB MANGA READER PRO -->
   <div class="modal-backdrop hidden" id="modal-reader">
-    <div class="modal modal-reader">
+    <div class="modal modal-reader" role="dialog" aria-modal="true" aria-labelledby="reader-title">
       <div class="modal-header">
         <div>
           <h3 id="reader-title">Leitor Web</h3>
           <div class="small muted" id="reader-subtitle"></div>
         </div>
         <div class="btn-group">
-          <button class="btn btn-secondary btn-xs" id="btn-reader-prev-ch" title="Capítulo Anterior">&laquo; Cap</button>
-          <button class="btn btn-secondary btn-xs" id="btn-reader-next-ch" title="Próximo Capítulo">Cap &raquo;</button>
-          <select id="reader-mode-select" class="input input-compact">
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-reader-prev-ch" title="Capítulo Anterior">&laquo; Cap</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-reader-next-ch" title="Próximo Capítulo">Cap &raquo;</button>
+          <select id="reader-mode-select" class="input input-compact" aria-label="Modo de leitura">
             <option value="rtl">Mangá (RTL)</option>
             <option value="panel_rtl">Quadro a Quadro (RTL)</option>
             <option value="double_rtl">Página Dupla (RTL)</option>
             <option value="ltr">Ocidental (LTR)</option>
             <option value="webtoon">Webtoon (Scroll)</option>
           </select>
-          <select id="reader-fit-select" class="input input-compact" title="Zoom">
+          <select id="reader-fit-select" class="input input-compact" title="Zoom" aria-label="Ajuste de zoom">
             <option value="fit-height">Ajustar Altura</option>
             <option value="fit-width">Ajustar Largura</option>
             <option value="original">Original 100%</option>
           </select>
-          <select id="reader-filter-select" class="input input-compact" title="Filtro">
+          <select id="reader-filter-select" class="input input-compact" title="Filtro" aria-label="Filtro visual da página">
             <option value="none">Normal</option>
             <option value="sepia">Sépia</option>
             <option value="eink">E-Ink Contraste</option>
           </select>
-          <button class="btn btn-ghost btn-sm" id="btn-reader-prev">&larr;</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-reader-prev" aria-label="Página anterior">&larr;</button>
           <span id="reader-counter" class="muted small tabular">1 / 1</span>
-          <button class="btn btn-ghost btn-sm" id="btn-reader-next">&rarr;</button>
-          <button class="btn btn-ghost btn-sm" id="btn-reader-bookmark" title="Marcar esta página (B)">&#128278;</button>
-          <button class="btn btn-ghost btn-sm" id="btn-reader-fullscreen" title="Tela cheia (F)">&#x26F6;</button>
-          <button class="icon-btn" data-close-modal="modal-reader">&times;</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-reader-next" aria-label="Próxima página">&rarr;</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-reader-bookmark" title="Marcar esta página (B)" aria-label="Marcar esta página">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-reader-fullscreen" title="Tela cheia (F)" aria-label="Alternar tela cheia">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          </button>
+          <button type="button" class="icon-btn" data-close-modal="modal-reader" aria-label="Fechar leitor">&times;</button>
         </div>
       </div>
       <div class="reader-stage" id="reader-stage"></div>
       <div class="reader-footer">
         <span class="small muted tabular" id="reader-scrub-label">Pág. 1</span>
-        <input type="range" id="reader-scrubber" min="0" max="0" value="0" />
+        <input type="range" id="reader-scrubber" min="0" max="0" value="0" aria-label="Ir para página do capítulo" />
         <span class="small muted tabular" id="reader-scrub-total">1</span>
       </div>
     </div>
@@ -1338,10 +1390,10 @@ class MeuConector(BaseConnector):
 
   <!-- MODAL: SERIES METADATA, CATEGORIES & CUSTOM COVER -->
   <div class="modal-backdrop hidden" id="modal-edit-series">
-    <div class="modal modal-lg">
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-edit-series-title">
       <div class="modal-header">
-        <h3>Editar Metadados, Categorias &amp; Capa</h3>
-        <button class="icon-btn" data-close-modal="modal-edit-series">&times;</button>
+        <h3 id="modal-edit-series-title">Editar Metadados, Categorias &amp; Capa</h3>
+        <button type="button" class="icon-btn" data-close-modal="modal-edit-series" aria-label="Fechar edição da série">&times;</button>
       </div>
       <div class="modal-body">
         <div class="form-row">
@@ -1376,26 +1428,26 @@ class MeuConector(BaseConnector):
 
   <!-- MODAL: ADD TO READING LIST -->
   <div class="modal-backdrop hidden" id="modal-add-to-list">
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-add-list-title">
       <div class="modal-header">
-        <h3>Adicionar à Lista de Leitura</h3>
-        <button class="icon-btn" data-close-modal="modal-add-to-list">&times;</button>
+        <h3 id="modal-add-list-title">Adicionar à Lista de Leitura</h3>
+        <button type="button" class="icon-btn" data-close-modal="modal-add-to-list" aria-label="Fechar janela">&times;</button>
       </div>
       <div class="modal-body">
         <div class="form-group"><label for="addlist-select">Lista</label><select id="addlist-select" class="input"></select></div>
         <div class="form-group"><label for="addlist-chapter-select">Escopo</label><select id="addlist-chapter-select" class="input"></select></div>
         <div class="form-group"><label for="addlist-note">Nota (opcional)</label><input type="text" id="addlist-note" class="input" /></div>
-        <button class="btn btn-primary btn-block mt-12" id="btn-confirm-add-list">Adicionar</button>
+        <button type="button" class="btn btn-primary btn-block mt-12" id="btn-confirm-add-list">Adicionar</button>
       </div>
     </div>
   </div>
 
   <!-- MODAL: VOLUME COVER PICKER -->
   <div class="modal-backdrop hidden" id="modal-volume-cover">
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="vol-cover-modal-title">
       <div class="modal-header">
         <h3 id="vol-cover-modal-title">Capa do Volume</h3>
-        <button class="icon-btn" data-close-modal="modal-volume-cover">&times;</button>
+        <button type="button" class="icon-btn" data-close-modal="modal-volume-cover" aria-label="Fechar seletor de capa">&times;</button>
       </div>
       <div class="modal-body">
         <div class="form-group">
@@ -1408,7 +1460,7 @@ class MeuConector(BaseConnector):
             <label for="vol-cover-chapter-select">Ou escolher uma página de um capítulo deste volume</label>
             <div class="form-row">
               <select id="vol-cover-chapter-select" class="input grow-2"></select>
-              <input type="number" id="vol-cover-page-idx" class="input" style="max-width:96px;" min="1" value="1" title="Número da página" />
+              <input type="number" id="vol-cover-page-idx" class="input" style="max-width:96px;" min="1" value="1" title="Número da página" aria-label="Número da página para capa do volume" />
             </div>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-vol-cover-from-page">Usar Página como Capa do Volume</button>
@@ -1419,10 +1471,10 @@ class MeuConector(BaseConnector):
 
   <!-- MODAL: QUICK EDIT CHAPTER (NUMBER, TITLE & VOLUME) -->
   <div class="modal-backdrop hidden" id="modal-edit-chapter">
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-edit-ch-title">
       <div class="modal-header">
-        <h3>Editar Capítulo</h3>
-        <button class="icon-btn" data-close-modal="modal-edit-chapter">&times;</button>
+        <h3 id="modal-edit-ch-title">Editar Capítulo</h3>
+        <button type="button" class="icon-btn" data-close-modal="modal-edit-chapter" aria-label="Fechar edição do capítulo">&times;</button>
       </div>
       <div class="modal-body">
         <div class="form-row">
@@ -1437,13 +1489,13 @@ class MeuConector(BaseConnector):
 
   <!-- MODAL: COVER ZOOM LIGHTBOX -->
   <div class="modal-backdrop hidden" id="modal-cover-zoom">
-    <div class="modal modal-cover-zoom">
+    <div class="modal modal-cover-zoom" role="dialog" aria-modal="true" aria-labelledby="cover-zoom-title">
       <div class="modal-header">
         <div style="min-width:0;">
           <h3 id="cover-zoom-title" class="truncate">Capa</h3>
           <div class="small muted truncate" id="cover-zoom-sub"></div>
         </div>
-        <button class="icon-btn" data-close-modal="modal-cover-zoom">&times;</button>
+        <button type="button" class="icon-btn" data-close-modal="modal-cover-zoom" aria-label="Fechar ampliação da capa">&times;</button>
       </div>
       <div class="cover-zoom-body">
         <img id="cover-zoom-img" class="cover-zoom-img" alt="Capa ampliada" />
@@ -1453,7 +1505,7 @@ class MeuConector(BaseConnector):
 
   <!-- MODAL: VISUAL BUBBLE REVIEW & ADJUSTMENT EDITOR -->
   <div class="modal-backdrop hidden" id="modal-bubble-editor">
-    <div class="modal modal-bubble-editor">
+    <div class="modal modal-bubble-editor" role="dialog" aria-modal="true" aria-labelledby="bubble-editor-title">
       <div class="modal-header bubble-editor-toolbar">
         <div class="bubble-toolbar-title">
           <div class="btn-group">
@@ -1463,13 +1515,13 @@ class MeuConector(BaseConnector):
           <div class="small muted truncate" id="bubble-editor-subtitle"></div>
         </div>
         <div class="btn-group bubble-toolbar-controls">
-          <button type="button" class="btn btn-ghost btn-xs" id="btn-bubble-prev-page" title="Página anterior (&larr;)">&larr;</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="btn-bubble-prev-page" title="Página anterior (&larr;)" aria-label="Página anterior">&larr;</button>
           <span class="small muted tabular bubble-page-nav">
-            <input type="number" id="bubble-page-input" class="input input-compact" min="1" value="1" />
+            <input type="number" id="bubble-page-input" class="input input-compact" min="1" value="1" aria-label="Número da página atual" />
             <span>/ <span id="bubble-page-total">1</span></span>
           </span>
-          <button type="button" class="btn btn-ghost btn-xs" id="btn-bubble-next-page" title="Próxima página (&rarr;)">&rarr;</button>
-          <select id="bubble-editor-direction" class="input input-compact" title="Ordem de leitura">
+          <button type="button" class="btn btn-ghost btn-xs" id="btn-bubble-next-page" title="Próxima página (&rarr;)" aria-label="Próxima página">&rarr;</button>
+          <select id="bubble-editor-direction" class="input input-compact" title="Ordem de leitura" aria-label="Ordem de leitura dos balões">
             <option value="rtl">RTL (Mangá)</option>
             <option value="ltr">LTR (Ocidental)</option>
           </select>
@@ -1481,7 +1533,7 @@ class MeuConector(BaseConnector):
           <button type="button" class="btn btn-secondary btn-xs" id="btn-bubble-reorder">Reordenar RTL/LTR</button>
           <button type="button" class="btn btn-secondary btn-xs" id="btn-bubble-add">+ Novo Balão</button>
           <button type="button" class="btn btn-primary btn-xs" id="btn-bubble-save">Salvar (Ctrl+S)</button>
-          <button type="button" class="icon-btn" id="btn-bubble-close" title="Fechar editor">&times;</button>
+          <button type="button" class="icon-btn" id="btn-bubble-close" title="Fechar editor" aria-label="Fechar editor de balões">&times;</button>
         </div>
       </div>
       <div class="bubble-editor-layout">
@@ -1517,20 +1569,41 @@ class MeuConector(BaseConnector):
 
   <!-- MODAL: AUTO-GENERATED PLUGIN SETTINGS -->
   <div class="modal-backdrop hidden" id="modal-plugin-settings">
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="plugin-settings-title">
       <div class="modal-header">
         <h3 id="plugin-settings-title">Configurar Plugin</h3>
-        <button class="icon-btn" data-close-modal="modal-plugin-settings">&times;</button>
+        <button type="button" class="icon-btn" data-close-modal="modal-plugin-settings" aria-label="Fechar configurações do plugin">&times;</button>
       </div>
       <div class="modal-body">
         <div id="plugin-settings-form"></div>
-        <button class="btn btn-primary btn-block mt-12" id="btn-save-plugin-settings">Salvar Configurações</button>
+        <button type="button" class="btn btn-primary btn-block mt-12" id="btn-save-plugin-settings">Salvar Configurações</button>
       </div>
     </div>
   </div>
 
-  <div id="toast-root" class="toast-root"></div>
-  <script src="/static/bubbles-editor.js"></script>
-  <script src="/static/app.js"></script>
+  <!-- MODAL: REUSABLE THEMED CONFIRM / PROMPT DIALOG -->
+  <div class="modal-backdrop hidden" id="modal-dialog">
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-message">
+      <div class="modal-header">
+        <h3 id="dialog-title">Confirmar</h3>
+        <button type="button" class="icon-btn" id="btn-dialog-close" aria-label="Fechar diálogo">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="dialog-message" class="small muted" style="margin:0 0 12px 0;line-height:1.55;"></p>
+        <div class="form-group hidden" id="dialog-input-wrap" style="margin-bottom:0;">
+          <label for="dialog-input" id="dialog-input-label">Valor</label>
+          <input type="text" id="dialog-input" class="input" autocomplete="off" />
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-secondary" id="btn-dialog-cancel">Cancelar</button>
+          <button type="button" class="btn btn-primary" id="btn-dialog-confirm">Confirmar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="false"></div>
+  <script src="/static/bubbles-editor.js?v=1.3.2"></script>
+  <script src="/static/app.js?v=1.3.2"></script>
 </body>
 </html>

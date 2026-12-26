@@ -46,6 +46,7 @@ from komahub.models import (
     VolumeExportRequest,
 )
 from komahub.services.imaging import list_sorted_images, make_cover_thumbnail
+from komahub.services.metadata import fetch_and_apply_volume_covers
 
 router = APIRouter(prefix="/api", tags=["collections"])
 
@@ -466,6 +467,36 @@ def auto_assign_series_volumes(request: Request, series_id: int, payload: Volume
         overwrite_existing=payload.overwrite_existing,
     )
     return db.get_series_volumes(series_id)
+
+
+class VolumeCoversAutoFetchRequest(BaseModel):
+    overwrite_existing: bool = False
+    query: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/series/{series_id}/volumes/covers/auto-fetch")
+async def auto_fetch_series_volume_covers(
+    request: Request,
+    series_id: int,
+    payload: VolumeCoversAutoFetchRequest | None = None,
+):
+    settings = request.app.state.settings
+    db = request.app.state.db
+    if not db.get_series(series_id):
+        raise HTTPException(status_code=404, detail="Série não encontrada.")
+    req = payload or VolumeCoversAutoFetchRequest()
+    try:
+        return await fetch_and_apply_volume_covers(
+            settings,
+            db,
+            series_id,
+            overwrite_existing=req.overwrite_existing,
+            query_override=req.query,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Erro ao buscar capas de volumes: {exc}") from exc
 
 
 @router.get("/series/{series_id}/volumes/{volume}/cover")

@@ -319,3 +319,104 @@ def test_opds_pse_skips_macosx_and_cbz_list_is_recursive(tmp_path: Path):
         assert p0.status_code == 200
         assert p0.headers["content-type"] == "image/jpeg"
         assert client.get(f"/opds/pse/export/{exp['id']}/page/2").status_code == 404
+
+
+def test_batch_auto_fetch_volume_covers_from_mangadex(tmp_path: Path, monkeypatch):
+    from komahub.services import metadata as metadata_mod
+
+    settings = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(settings)
+
+    vol1_cbz = _make_cbz(tmp_path / "Tokyo Ghoul Vol. 01.cbz", pages=2)
+    vol2_cbz = _make_cbz(tmp_path / "Tokyo Ghoul Vol. 02.cbz", pages=2)
+    cover_ptbr = _png_bytes(300, 450, (220, 40, 40))
+    cover_ja_v1 = _png_bytes(300, 450, (40, 40, 220))
+    cover_ja_v2 = _png_bytes(300, 450, (40, 200, 80))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.mangadex.org" and request.url.path == "/manga":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "spinoff-re",
+                            "attributes": {"title": {"ja-ro": "Tokyo Ghoul:re"}, "altTitles": []},
+                        },
+                        {
+                            "id": "main-tg",
+                            "attributes": {
+                                "title": {"ja-ro": "Toukyou Ghoul"},
+                                "altTitles": [{"en": "Tokyo Ghoul"}],
+                                "publicationDemographic": "seinen",
+                                "lastVolume": "14",
+                            },
+                        },
+                    ]
+                },
+            )
+        if request.url.host == "api.mangadex.org" and request.url.path == "/cover":
+            return httpx.Response(
+                200,
+                json={
+                    "total": 3,
+                    "data": [
+                        {"attributes": {"volume": "1", "locale": "ja", "fileName": "v1_ja.png"}},
+                        {"attributes": {"volume": "1", "locale": "pt-br", "fileName": "v1_ptbr.png"}},
+                        {"attributes": {"volume": "2", "locale": "ja", "fileName": "v2_ja.png"}},
+                    ],
+                },
+            )
+        if request.url.host == "uploads.mangadex.org":
+            if request.url.path.endswith("/main-tg/v1_ptbr.png"):
+                return httpx.Response(200, content=cover_ptbr, headers={"content-type": "image/png"})
+            if request.url.path.endswith("/main-tg/v1_ja.png"):
+                return httpx.Response(200, content=cover_ja_v1, headers={"content-type": "image/png"})
+            if request.url.path.endswith("/main-tg/v2_ja.png"):
+                return httpx.Response(200, content=cover_ja_v2, headers={"content-type": "image/png"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        metadata_mod.httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_async_client(*args, transport=transport, **kwargs),
+    )
+
+    with TestClient(app) as client:
+        r1 = client.post("/api/import/local", json={"path": str(vol1_cbz), "series_title": "Tokyo Ghoul", "volume": "01"})
+        assert r1.status_code == 200
+        sid = r1.json()["series"]["id"]
+        r2 = client.post(
+            "/api/import/local",
+            json={"path": str(vol2_cbz), "series_id": sid, "volume": "02"},
+        )
+        assert r2.status_code == 200
+
+        res = client.post(f"/api/series/{sid}/volumes/covers/auto-fetch", json={"overwrite_existing": False})
+        assert res.status_code == 200
+        body = res.json()
+        assert body["matched_title"] == "Toukyou Ghoul"
+        assert body["updated_count"] == 2
+        assert body["skipped_count"] == 0
+        assert body["not_found_volumes"] == []
+        assert all(v["has_custom_cover"] for v in body["volumes_data"]["volumes"])
+
+        # Vol. 01 must have picked the red pt-br cover over blue ja
+        cov1_resp = client.get(f"/api/series/{sid}/volumes/01/cover")
+        assert cov1_resp.status_code == 200
+        with Image.open(io.BytesIO(cov1_resp.content)) as im:
+            r_px, g_px, b_px = im.convert("RGB").getpixel((im.width // 2, im.height // 2))
+            assert r_px > 180 and b_px < 80
+
+        # Second call with overwrite_existing=False skips already covered volumes
+        res2 = client.post(f"/api/series/{sid}/volumes/covers/auto-fetch", json={"overwrite_existing": False})
+        assert res2.status_code == 200
+        assert res2.json()["updated_count"] == 0
+        assert res2.json()["skipped_count"] == 2
+
+        # With overwrite_existing=True re-applies both
+        res3 = client.post(f"/api/series/{sid}/volumes/covers/auto-fetch", json={"overwrite_existing": True})
+        assert res3.status_code == 200
+        assert res3.json()["updated_count"] == 2

@@ -752,9 +752,9 @@
               <div class="small muted tabular">${Math.round(b.w * 100)}% × ${Math.round(b.h * 100)}%</div>
             </div>
             <div class="bubble-item-actions">
-              <button type="button" class="btn btn-ghost btn-xs" data-b-move="${idx}:-1" ${idx === 0 ? "disabled" : ""} title="Subir">&uarr;</button>
-              <button type="button" class="btn btn-ghost btn-xs" data-b-move="${idx}:1" ${idx === ui.bubbles.length - 1 ? "disabled" : ""} title="Descer">&darr;</button>
-              <button type="button" class="btn btn-danger btn-xs" data-b-del="${idx}" title="Remover">&times;</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-b-move="${idx}:-1" ${idx === 0 ? "disabled" : ""} title="Subir" aria-label="Mover balão ${idx + 1} para cima">&uarr;</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-b-move="${idx}:1" ${idx === ui.bubbles.length - 1 ? "disabled" : ""} title="Descer" aria-label="Mover balão ${idx + 1} para baixo">&darr;</button>
+              <button type="button" class="btn btn-danger btn-xs" data-b-del="${idx}" title="Remover" aria-label="Remover balão ${idx + 1}">&times;</button>
             </div>
           </div>`;
       })

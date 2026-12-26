@@ -108,12 +108,33 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatNumber(n) {
+  return Number(n || 0).toLocaleString("pt-BR");
+}
+
 function toast(msg, kind = "ok") {
+  const root = $("#toast-root");
+  if (!root) return;
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
-  el.textContent = msg;
-  $("#toast-root").appendChild(el);
-  setTimeout(() => el.remove(), 4000);
+  if (kind === "error") el.setAttribute("role", "alert");
+  const text = document.createElement("span");
+  text.className = "toast-msg";
+  text.textContent = msg;
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "toast-close";
+  closeBtn.setAttribute("aria-label", "Fechar aviso");
+  closeBtn.innerHTML = "&times;";
+  const dismiss = () => el.remove();
+  closeBtn.onclick = dismiss;
+  el.append(text, closeBtn);
+  root.appendChild(el);
+  if (kind !== "error") {
+    let timer = setTimeout(dismiss, 4200);
+    el.addEventListener("mouseenter", () => clearTimeout(timer));
+    el.addEventListener("mouseleave", () => { timer = setTimeout(dismiss, 2200); });
+  }
 }
 
 function renderInlineProgress(el, message, opts = {}) {
@@ -241,7 +262,7 @@ function renderSettingsProfiles() {
         </div>
         <div class="btn-group">
           ${p.id !== state.activeProfileId ? `<button class="btn btn-secondary btn-xs" data-switch-prof="${p.id}">Ativar</button>` : ""}
-          ${p.id !== 1 ? `<button class="btn btn-danger btn-xs" data-del-prof="${p.id}">&times;</button>` : ""}
+          ${p.id !== 1 ? `<button type="button" class="btn btn-danger btn-xs" data-del-prof="${p.id}" aria-label="Remover perfil ${esc(p.name)}">&times;</button>` : ""}
         </div>
       </div>`
     )
@@ -255,7 +276,13 @@ function renderSettingsProfiles() {
   });
   $$("[data-del-prof]").forEach((b) => {
     b.onclick = async () => {
-      if (!confirm("Remover este perfil local e seu progresso de leitura?")) return;
+      const ok = await uiConfirm({
+        title: "Remover perfil local",
+        message: "Remover este perfil local e todo o progresso de leitura associado a ele?",
+        confirmLabel: "Remover perfil",
+        danger: true,
+      });
+      if (!ok) return;
       await api(`/api/profiles/${b.dataset.delProf}`, { method: "DELETE" });
       toast("Perfil removido");
       await loadProfiles();
@@ -278,7 +305,13 @@ $("#profile-select").addEventListener("change", async (e) => {
 });
 
 async function promptAddProfile() {
-  const name = prompt("Nome do novo perfil local (ex: Convidado, Ana, Trabalho):");
+  const name = await uiPrompt({
+    title: "Novo perfil local",
+    message: "Cada perfil mantém progresso, favoritos, marcadores e estatísticas independentes.",
+    label: "Nome do perfil",
+    placeholder: "Ex: Convidado, Ana, Trabalho",
+    confirmLabel: "Criar perfil",
+  });
   if (!name || !name.trim()) return;
   try {
     const created = await api("/api/profiles", {
@@ -300,20 +333,64 @@ async function promptAddProfile() {
 $("#btn-add-profile").addEventListener("click", promptAddProfile);
 $("#btn-settings-add-profile").addEventListener("click", promptAddProfile);
 
-// ---- Navigation & Segmented Sub-Tabs ----
+// ---- Mobile Drawer, Navigation, Deep-Linking & Segmented Sub-Tabs ----
+
+function setMobileNavOpen(open) {
+  const shell = $("#app-shell");
+  const btn = $("#btn-mobile-menu");
+  if (!shell) return;
+  shell.classList.toggle("nav-open", !!open);
+  if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) {
+    setTimeout(() => $("#btn-close-mobile-menu")?.focus(), 20);
+  }
+}
+
+$("#btn-mobile-menu")?.addEventListener("click", () => {
+  setMobileNavOpen(!$("#app-shell")?.classList.contains("nav-open"));
+});
+$("#btn-close-mobile-menu")?.addEventListener("click", () => {
+  setMobileNavOpen(false);
+  $("#btn-mobile-menu")?.focus();
+});
+$("#sidebar-backdrop")?.addEventListener("click", () => setMobileNavOpen(false));
+$("#btn-mobile-cmdk")?.addEventListener("click", () => openCmdk());
+$("#btn-mobile-theme")?.addEventListener("click", () => $("#btn-quick-theme")?.click());
+
+let _isApplyingHistory = false;
+function syncUrlState(view, seriesId = null, replace = false) {
+  if (_isApplyingHistory) return;
+  const params = new URLSearchParams();
+  if (view && view !== "library") params.set("view", view);
+  if (view === "library" && seriesId) params.set("series", String(seriesId));
+  const qs = params.toString();
+  const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+  const currentUrl = `${window.location.pathname}${window.location.search}`;
+  if (nextUrl === currentUrl) return;
+  const stateObj = { view: view || "library", seriesId: seriesId || null };
+  if (replace) history.replaceState(stateObj, "", nextUrl);
+  else history.pushState(stateObj, "", nextUrl);
+}
 
 function activateSubtab(group, tabId) {
   const bar = document.querySelector(`[data-subtab-group="${group}"]`);
   if (!bar) return;
-  bar.querySelectorAll("[data-subtab]").forEach((b) => b.classList.toggle("active", b.dataset.subtab === tabId));
+  bar.querySelectorAll("[data-subtab]").forEach((b) => {
+    const active = b.dataset.subtab === tabId;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+  });
   const section = bar.closest("section");
   if (!section) return;
   section.querySelectorAll(".subpane").forEach((p) => p.classList.toggle("active", p.id === `pane-${tabId}`));
 }
 
 $$("[data-subtab-group]").forEach((bar) => {
+  bar.setAttribute("role", "tablist");
   const group = bar.dataset.subtabGroup;
   bar.querySelectorAll("[data-subtab]").forEach((btn) => {
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", btn.classList.contains("active") ? "true" : "false");
     btn.addEventListener("click", () => {
       activateSubtab(group, btn.dataset.subtab);
       if (btn.dataset.subtab === "lists-bookmarks") loadBookmarks();
@@ -326,9 +403,27 @@ $$("[data-subtab-group]").forEach((bar) => {
   });
 });
 
-function switchView(name) {
-  $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+function switchView(name, opts = {}) {
+  $$(".nav-item").forEach((b) => {
+    const active = b.dataset.view === name;
+    b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
+  setMobileNavOpen(false);
+  if (name !== "library") {
+    syncUrlState(name, null, !!opts.replaceHistory);
+  } else if (!opts.keepSeries) {
+    state.activeSeries = null;
+    $("#series-detail")?.classList.add("hidden");
+    $("#library-view-header")?.classList.remove("hidden");
+    $("#dashboard-strip")?.classList.remove("hidden");
+    $("#quick-shelf-bar")?.classList.remove("hidden");
+    $("#library-filters-bar")?.classList.toggle("hidden", !state.filtersOpen);
+    $("#library-grid")?.classList.remove("hidden");
+    syncUrlState("library", null, !!opts.replaceHistory);
+  }
   if (name === "library") { loadDashboard(); loadLibrariesAndCategories(); }
   if (name === "lists") loadListsView();
   if (name === "converter") { refreshConverterView(); window.KomaBubblesUI?.refreshStatus(); }
@@ -344,8 +439,31 @@ function switchView(name) {
   }
 }
 
+window.addEventListener("popstate", () => {
+  _isApplyingHistory = true;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const view = params.get("view") || "library";
+    const sid = Number(params.get("series") || "");
+    if (view === "library" && sid > 0) {
+      switchView("library", { keepSeries: true, replaceHistory: true });
+      openSeriesDetail(sid, { replaceHistory: true });
+    } else if (["library", "converter", "lists", "explore", "koreader", "settings"].includes(view)) {
+      switchView(view, { replaceHistory: true });
+    }
+  } finally {
+    _isApplyingHistory = false;
+  }
+});
+
 $$(".nav-item").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.view)));
-$$("[data-jump]").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.jump)));
+$$("[data-jump]").forEach((btn) => {
+  const activate = () => switchView(btn.dataset.jump);
+  btn.addEventListener("click", activate);
+  btn.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(); }
+  });
+});
 $$("[data-jump-setting]").forEach((btn) => {
   btn.addEventListener("click", () => {
     switchView("settings");
@@ -353,12 +471,173 @@ $$("[data-jump-setting]").forEach((btn) => {
   });
 });
 
-// ---- Modals ----
+// ---- Accessible Modals, Focus Trap & Reusable Confirm/Prompt Dialog ----
 
-function openModal(id) { $(`#${id}`).classList.remove("hidden"); }
-function closeModal(id) { $(`#${id}`).classList.add("hidden"); }
+const _modalStack = [];
+const _FOCUSABLE_SEL = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-const ZOOM_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></svg>`;
+function _getFocusable(container) {
+  return Array.from(container.querySelectorAll(_FOCUSABLE_SEL)).filter(
+    (el) => el.offsetParent !== null && !el.closest(".hidden")
+  );
+}
+
+function openModal(id) {
+  const bd = $(`#${id}`);
+  if (!bd) return;
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  bd.classList.remove("hidden");
+  const idx = _modalStack.findIndex((m) => m.id === id);
+  if (idx >= 0) _modalStack.splice(idx, 1);
+  _modalStack.push({ id, opener });
+  requestAnimationFrame(() => {
+    const dialog = bd.querySelector(".modal") || bd;
+    const focusables = _getFocusable(dialog);
+    const preferred = dialog.querySelector("input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select:not([disabled])");
+    (preferred || focusables[0] || dialog).focus?.();
+  });
+}
+
+function closeModal(id) {
+  const bd = $(`#${id}`);
+  if (!bd) return;
+  bd.classList.add("hidden");
+  const idx = _modalStack.findIndex((m) => m.id === id);
+  const popped = idx >= 0 ? _modalStack.splice(idx, 1)[0] : null;
+  if (popped?.opener && document.contains(popped.opener)) {
+    popped.opener.focus?.();
+  }
+}
+
+let _dialogResolver = null;
+function _finishDialog(val) {
+  const res = _dialogResolver;
+  _dialogResolver = null;
+  closeModal("modal-dialog");
+  if (res) res(val);
+}
+
+function uiConfirm({ title = "Confirmar ação", message = "", confirmLabel = "Confirmar", cancelLabel = "Cancelar", danger = false } = {}) {
+  return new Promise((resolve) => {
+    if (_dialogResolver) _finishDialog(false);
+    _dialogResolver = resolve;
+    $("#dialog-title").textContent = title;
+    $("#dialog-message").textContent = message;
+    $("#dialog-message").classList.toggle("hidden", !message);
+    $("#dialog-input-wrap").classList.add("hidden");
+    const okBtn = $("#btn-dialog-confirm");
+    const cancelBtn = $("#btn-dialog-cancel");
+    okBtn.textContent = confirmLabel;
+    okBtn.className = `btn ${danger ? "btn-danger" : "btn-primary"}`;
+    cancelBtn.textContent = cancelLabel;
+    okBtn.onclick = () => _finishDialog(true);
+    cancelBtn.onclick = () => _finishDialog(false);
+    $("#btn-dialog-close").onclick = () => _finishDialog(false);
+    openModal("modal-dialog");
+    requestAnimationFrame(() => (danger ? cancelBtn : okBtn).focus());
+  });
+}
+
+function uiPrompt({ title = "Informar valor", message = "", label = "Nome", placeholder = "", defaultValue = "", confirmLabel = "Salvar", cancelLabel = "Cancelar" } = {}) {
+  return new Promise((resolve) => {
+    if (_dialogResolver) _finishDialog(null);
+    _dialogResolver = resolve;
+    $("#dialog-title").textContent = title;
+    $("#dialog-message").textContent = message;
+    $("#dialog-message").classList.toggle("hidden", !message);
+    $("#dialog-input-wrap").classList.remove("hidden");
+    $("#dialog-input-label").textContent = label;
+    const input = $("#dialog-input");
+    input.placeholder = placeholder;
+    input.value = defaultValue;
+    const okBtn = $("#btn-dialog-confirm");
+    const cancelBtn = $("#btn-dialog-cancel");
+    okBtn.textContent = confirmLabel;
+    okBtn.className = "btn btn-primary";
+    cancelBtn.textContent = cancelLabel;
+    const submit = () => _finishDialog(input.value);
+    okBtn.onclick = submit;
+    cancelBtn.onclick = () => _finishDialog(null);
+    $("#btn-dialog-close").onclick = () => _finishDialog(null);
+    input.onkeydown = (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      if (e.isComposing || e.keyCode === 229) return;
+      if (!e.repeat) submit();
+    };
+    openModal("modal-dialog");
+    requestAnimationFrame(() => { input.focus(); input.select(); });
+  });
+}
+
+document.addEventListener("keydown", (e) => {
+  const top = _modalStack[_modalStack.length - 1];
+  if (e.key === "Tab" && top) {
+    const bd = $(`#${top.id}`);
+    const dialog = bd?.querySelector(".modal") || bd;
+    if (dialog) {
+      const items = _getFocusable(dialog);
+      if (items.length) {
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    }
+    return;
+  }
+
+  if (e.key === "Escape") {
+    if (top) {
+      e.preventDefault();
+      if (top.id === "modal-dialog") {
+        _finishDialog($("#dialog-input-wrap").classList.contains("hidden") ? false : null);
+      } else if (top.id === "modal-bubble-editor") {
+        $("#btn-bubble-close")?.click();
+      } else if (top.id === "modal-reader") {
+        if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+        closeModal("modal-reader");
+        if (state.activeSeries) openSeriesDetail(state.activeSeries.id, { replaceHistory: true });
+        loadDashboard();
+      } else {
+        closeModal(top.id);
+      }
+    } else if ($("#app-shell")?.classList.contains("nav-open")) {
+      setMobileNavOpen(false);
+      $("#btn-mobile-menu")?.focus();
+    } else {
+      // Close any open chapter row overflow menus on Escape
+      $$("details.row-menu[open]").forEach((d) => { d.open = false; });
+    }
+  }
+});
+
+// Close open chapter row menus when clicking outside
+document.addEventListener("click", (e) => {
+  $$("details.row-menu[open]").forEach((d) => {
+    if (!d.contains(e.target)) d.open = false;
+  });
+});
+
+// Password show/hide visibility toggle
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-toggle-password]");
+  if (!btn) return;
+  const input = document.getElementById(btn.dataset.togglePassword);
+  if (!input) return;
+  const reveal = input.type === "password";
+  input.type = reveal ? "text" : "password";
+  btn.setAttribute("aria-pressed", reveal ? "true" : "false");
+  btn.setAttribute("aria-label", reveal ? "Ocultar senha" : "Mostrar senha");
+});
+
+const ZOOM_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></svg>`;
+const EYE_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
 
 function openCoverZoom(src, title = "Capa", subtitle = "") {
   if (!src) return;
@@ -379,16 +658,25 @@ document.addEventListener("click", (e) => {
 
 $$("[data-close-modal]").forEach((btn) => btn.addEventListener("click", () => closeModal(btn.dataset.closeModal)));
 $$(".modal-backdrop").forEach((bd) => {
-  bd.addEventListener("click", (e) => { if (e.target === bd) bd.classList.add("hidden"); });
+  bd.addEventListener("click", (e) => {
+    if (e.target !== bd) return;
+    if (bd.id === "modal-dialog") {
+      _finishDialog($("#dialog-input-wrap").classList.contains("hidden") ? false : null);
+    } else if (bd.id === "modal-bubble-editor") {
+      $("#btn-bubble-close")?.click();
+    } else {
+      closeModal(bd.id);
+    }
+  });
 });
 
 // ---- Dashboard ----
 
 async function loadDashboard() {
   const d = await api("/api/dashboard");
-  $("#stat-series").textContent = d.total_series;
-  $("#stat-chapters").textContent = d.total_chapters;
-  $("#stat-pages").textContent = d.total_pages;
+  $("#stat-series").textContent = formatNumber(d.total_series);
+  $("#stat-chapters").textContent = formatNumber(d.total_chapters);
+  $("#stat-pages").textContent = formatNumber(d.total_pages);
   $("#stat-saved").textContent = d.total_saved_bytes > 0
     ? `${formatBytes(d.total_saved_bytes)} (-${d.average_savings_percent}%)`
     : "0 MB";
@@ -402,14 +690,14 @@ async function loadDashboard() {
   $("#continue-reading-list").innerHTML = d.continue_reading
     .map(
       (item, idx) => `
-      <div class="continue-card" data-cont-idx="${idx}">
+      <div class="continue-card" data-cont-idx="${idx}" role="button" tabindex="0">
         ${item.has_cover ? `<img class="opds-thumb zoomable-thumb" src="/api/series/${item.series_id}/cover" data-zoom-src="/api/series/${item.series_id}/cover" data-zoom-title="${esc(item.series_title)}" data-zoom-sub="${esc(item.label)}" title="Ampliar capa" alt="" />` : ""}
         <div class="list-item-main">
           <div class="list-item-title">${esc(item.series_title)}</div>
           <div class="list-item-sub">${esc(item.label)}</div>
           <div class="row-between small" style="margin-top:6px;">
             <span class="tag ${item.source === "koreader" ? "tag-ok" : "tag-accent"}">${item.source === "koreader" ? "KOReader Sync" : "Leitor Web"}</span>
-            <span>${Math.round(item.percent)}%</span>
+            <span class="tabular">${Math.round(item.percent)}%</span>
           </div>
           <div class="progress-track" style="margin-top:5px;"><div class="progress-fill" style="width:${item.percent}%"></div></div>
         </div>
@@ -418,12 +706,16 @@ async function loadDashboard() {
     .join("");
 
   $$("[data-cont-idx]").forEach((el) => {
-    el.onclick = async () => {
+    const activate = async () => {
       const item = d.continue_reading[Number(el.dataset.contIdx)];
       await openSeriesDetail(item.series_id);
       if (item.source === "web" && item.chapter_id) {
         openWebReader(item.series_id, item.chapter_id, `${item.series_title} — ${item.label}`);
       }
+    };
+    el.onclick = activate;
+    el.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(); }
     };
   });
 }
@@ -476,7 +768,13 @@ function renderFilterPills() {
   $$("[data-del-lib]").forEach((sp) => {
     sp.onclick = async (e) => {
       e.stopPropagation();
-      if (!confirm("Excluir esta biblioteca? As séries serão movidas para a Biblioteca Principal.")) return;
+      const ok = await uiConfirm({
+        title: "Excluir biblioteca",
+        message: "Excluir esta biblioteca? As séries serão movidas para a Biblioteca Principal.",
+        confirmLabel: "Excluir biblioteca",
+        danger: true,
+      });
+      if (!ok) return;
       await api(`/api/libraries/${sp.dataset.delLib}`, { method: "DELETE" });
       if (state.filters.libraryId === Number(sp.dataset.delLib)) state.filters.libraryId = null;
       toast("Biblioteca excluída");
@@ -496,7 +794,13 @@ function renderFilterPills() {
   $$("[data-del-cat]").forEach((sp) => {
     sp.onclick = async (e) => {
       e.stopPropagation();
-      if (!confirm("Excluir esta categoria?")) return;
+      const ok = await uiConfirm({
+        title: "Excluir categoria",
+        message: "Excluir esta categoria? As séries permanecerão na sua biblioteca.",
+        confirmLabel: "Excluir categoria",
+        danger: true,
+      });
+      if (!ok) return;
       await api(`/api/categories/${sp.dataset.delCat}`, { method: "DELETE" });
       if (state.filters.categoryId === Number(sp.dataset.delCat)) state.filters.categoryId = null;
       toast("Categoria excluída");
@@ -506,7 +810,12 @@ function renderFilterPills() {
 }
 
 $("#btn-new-library").addEventListener("click", async () => {
-  const name = prompt("Nome da nova biblioteca (ex: Mangás, Webtoons, HQs Ocidentais):");
+  const name = await uiPrompt({
+    title: "Nova biblioteca",
+    label: "Nome da biblioteca",
+    placeholder: "Ex: Mangás, Webtoons, HQs Ocidentais",
+    confirmLabel: "Criar biblioteca",
+  });
   if (!name || !name.trim()) return;
   try {
     await api("/api/libraries", {
@@ -520,7 +829,12 @@ $("#btn-new-library").addEventListener("click", async () => {
 });
 
 $("#btn-new-category").addEventListener("click", async () => {
-  const name = prompt("Nome da nova categoria/coleção (ex: Favoritos, Lendo Agora, Seinen):");
+  const name = await uiPrompt({
+    title: "Nova categoria",
+    label: "Nome da categoria ou coleção",
+    placeholder: "Ex: Favoritos, Lendo Agora, Seinen",
+    confirmLabel: "Criar categoria",
+  });
   if (!name || !name.trim()) return;
   try {
     await api("/api/categories", {
@@ -561,18 +875,32 @@ function updateFilterBadge() {
   badge.classList.toggle("hidden", count === 0);
 }
 
+function hasActiveLibraryFilters() {
+  return Boolean(
+    (state.filters.query || "").trim() ||
+    state.filters.libraryId ||
+    state.filters.categoryId ||
+    (state.filters.readStatus && state.filters.readStatus !== "all") ||
+    state.filters.favoriteOnly ||
+    state.filters.status
+  );
+}
+
 $("#btn-toggle-filters").addEventListener("click", () => {
   state.filtersOpen = !state.filtersOpen;
   $("#library-filters-bar").classList.toggle("hidden", !state.filtersOpen);
+  $("#btn-toggle-filters").setAttribute("aria-expanded", state.filtersOpen ? "true" : "false");
 });
 
-$("#btn-clear-filters").addEventListener("click", () => {
+function clearAllLibraryFilters() {
+  state.filters.query = "";
   state.filters.libraryId = null;
   state.filters.categoryId = null;
   state.filters.readStatus = "all";
   state.filters.favoriteOnly = false;
   state.filters.status = "";
   state.filters.sort = "updated_desc";
+  if ($("#library-search")) $("#library-search").value = "";
   $("#filter-read-status").value = "all";
   $("#filter-series-status").value = "";
   $("#filter-sort").value = "updated_desc";
@@ -580,7 +908,10 @@ $("#btn-clear-filters").addEventListener("click", () => {
   renderFilterPills();
   updateFilterBadge();
   loadLibrary();
-});
+}
+
+$("#btn-clear-filters").addEventListener("click", clearAllLibraryFilters);
+$("#btn-no-results-clear")?.addEventListener("click", clearAllLibraryFilters);
 
 // ---- Quick Shelf Pills & Multi-Select Bulk Actions (v1.2) ----
 
@@ -588,7 +919,11 @@ function syncQuickShelfPills() {
   let active = "all";
   if (state.filters.favoriteOnly) active = "favorites";
   else if (state.filters.readStatus && state.filters.readStatus !== "all") active = state.filters.readStatus;
-  $$("[data-shelf]").forEach((b) => b.classList.toggle("active", b.dataset.shelf === active));
+  $$("[data-shelf]").forEach((b) => {
+    const isAct = b.dataset.shelf === active;
+    b.classList.toggle("active", isAct);
+    b.setAttribute("aria-pressed", isAct ? "true" : "false");
+  });
 }
 
 $$("[data-shelf]").forEach((btn) => {
@@ -643,7 +978,15 @@ $("#btn-bulk-cancel").addEventListener("click", exitSelectMode);
 async function runBulkAction(action, extra = {}) {
   const ids = Array.from(state.selectedSeriesIds);
   if (!ids.length) return;
-  if (action === "delete" && !confirm(`Excluir ${ids.length} série(s) selecionada(s) e todos os seus arquivos?`)) return;
+  if (action === "delete") {
+    const ok = await uiConfirm({
+      title: `Excluir ${ids.length} série(s)`,
+      message: `Excluir permanentemente ${ids.length} série(s) selecionada(s), incluindo capítulos, capas e exportações?`,
+      confirmLabel: "Excluir séries",
+      danger: true,
+    });
+    if (!ok) return;
+  }
   try {
     const res = await api("/api/series/bulk", {
       method: "POST",
@@ -685,25 +1028,42 @@ async function loadLibrary(query = null) {
 function renderLibraryGrid() {
   const grid = $("#library-grid");
   const empty = $("#library-empty");
+  const noResults = $("#library-no-results");
 
   if (!state.series.length) {
     grid.innerHTML = "";
-    empty.classList.remove("hidden");
+    if (hasActiveLibraryFilters()) {
+      empty.classList.add("hidden");
+      if (noResults) {
+        const q = (state.filters.query || "").trim();
+        const msgEl = $("#library-no-results-msg");
+        if (msgEl) {
+          msgEl.textContent = q
+            ? `Nenhuma série encontrada para "${q}" com os filtros atuais.`
+            : "Nenhuma série corresponde aos filtros selecionados.";
+        }
+        noResults.classList.remove("hidden");
+      }
+    } else {
+      noResults?.classList.add("hidden");
+      empty.classList.remove("hidden");
+    }
     return;
   }
   empty.classList.add("hidden");
+  noResults?.classList.add("hidden");
 
   grid.innerHTML = state.series
     .map((s) => {
       const isSelected = state.selectedSeriesIds.has(s.id);
       const coverUrl = `/api/series/${s.id}/cover?t=${encodeURIComponent(s.updated_at)}`;
       const zoomOrCheck = state.selectMode
-        ? `<div class="series-select-check">${isSelected ? "✓" : ""}</div>`
+        ? `<div class="series-select-check" aria-hidden="true">${isSelected ? "✓" : ""}</div>`
         : s.has_cover
-        ? `<button type="button" class="cover-zoom-btn" data-zoom-src="${coverUrl}" data-zoom-title="${esc(s.title)}" data-zoom-sub="${esc(s.author || s.language)} • ${s.chapter_count} cap" title="Ampliar capa">${ZOOM_SVG}</button>`
+        ? `<button type="button" class="cover-zoom-btn" data-zoom-src="${coverUrl}" data-zoom-title="${esc(s.title)}" data-zoom-sub="${esc(s.author || s.language)} • ${s.chapter_count} cap" title="Ampliar capa" aria-label="Ampliar capa de ${esc(s.title)}">${ZOOM_SVG}</button>`
         : "";
       const cover = s.has_cover
-        ? `<img src="${coverUrl}" alt="${esc(s.title)}" loading="lazy" />${zoomOrCheck}`
+        ? `<img src="${coverUrl}" alt="Capa de ${esc(s.title)}" loading="lazy" />${zoomOrCheck}`
         : `<div class="cover-placeholder">${esc(s.title)}</div>${zoomOrCheck}`;
       const readPct = s.chapter_count > 0 ? Math.round(((s.read_chapters_count || 0) / s.chapter_count) * 100) : 0;
       const readPill =
@@ -712,9 +1072,9 @@ function renderLibraryGrid() {
           : s.read_status === "reading"
           ? `<span class="cover-read-badge reading">${s.read_chapters_count > 0 ? `${s.read_chapters_count}/${s.chapter_count} lidos` : "Lendo"}</span>`
           : "";
-      const favStar = s.is_favorite ? `<span class="cover-fav-star" title="Favorito">&#9733;</span>` : "";
+      const favStar = s.is_favorite ? `<span class="cover-fav-star" title="Favorito" aria-label="Favorito">&#9733;</span>` : "";
       return `
-        <article class="series-card ${isSelected ? "selected" : ""}" data-series-id="${s.id}">
+        <article class="series-card ${isSelected ? "selected" : ""}" data-series-id="${s.id}" role="button" tabindex="0"${state.selectMode ? ` aria-pressed="${isSelected ? "true" : "false"}"` : ""}>
           <div class="series-cover">
             ${cover}
             <span class="cover-badge">${s.chapter_count} cap • ${s.reading_direction.toUpperCase()}</span>
@@ -723,7 +1083,7 @@ function renderLibraryGrid() {
           </div>
           <div class="series-info">
             <div class="series-title" title="${esc(s.title)}">${esc(s.title)}</div>
-            <div class="series-meta">${esc(s.author || s.language)} • ${s.total_pages} págs</div>
+            <div class="series-meta">${esc(s.author || s.language)} • ${formatNumber(s.total_pages)} págs</div>
             ${readPct > 0 ? `<div class="progress-track" style="margin-top:4px;height:4px;"><div class="progress-fill" style="width:${readPct}%"></div></div>` : ""}
           </div>
         </article>`;
@@ -731,7 +1091,7 @@ function renderLibraryGrid() {
     .join("");
 
   grid.querySelectorAll(".series-card").forEach((card) => {
-    card.addEventListener("click", () => {
+    const activate = () => {
       const sid = Number(card.dataset.seriesId);
       if (state.selectMode) {
         if (state.selectedSeriesIds.has(sid)) state.selectedSeriesIds.delete(sid);
@@ -741,11 +1101,19 @@ function renderLibraryGrid() {
       } else {
         openSeriesDetail(sid);
       }
+    };
+    card.addEventListener("click", activate);
+    card.addEventListener("keydown", (e) => {
+      if (e.target !== card) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        activate();
+      }
     });
   });
 }
 
-async function openSeriesDetail(seriesId) {
+async function openSeriesDetail(seriesId, opts = {}) {
   const [detail, progressList, volData] = await Promise.all([
     api(`/api/series/${seriesId}`),
     api(`/api/progress/${seriesId}`).catch(() => []),
@@ -756,18 +1124,26 @@ async function openSeriesDetail(seriesId) {
   state.activeProgressMap = {};
   for (const p of progressList) state.activeProgressMap[p.chapter_id] = p;
 
+  $("#library-view-header")?.classList.add("hidden");
   $("#dashboard-strip").classList.add("hidden");
   $("#quick-shelf-bar").classList.add("hidden");
   $("#bulk-action-bar").classList.add("hidden");
   $("#library-filters-bar").classList.add("hidden");
   $("#library-grid").classList.add("hidden");
   $("#library-empty").classList.add("hidden");
+  $("#library-no-results")?.classList.add("hidden");
   $("#series-detail").classList.remove("hidden");
   $("#series-health-panel").classList.add("hidden");
+  const volCovStatus = $("#vol-covers-status");
+  if (volCovStatus) volCovStatus.innerHTML = "";
+  syncUrlState("library", detail.id, !!opts.replaceHistory);
 
   $("#detail-title").textContent = detail.title;
+  const bcTitle = $("#detail-breadcrumb-title");
+  if (bcTitle) bcTitle.textContent = detail.title;
   const favBtn = $("#btn-detail-favorite");
   favBtn.classList.toggle("btn-fav-active", !!detail.is_favorite);
+  favBtn.setAttribute("aria-pressed", detail.is_favorite ? "true" : "false");
   favBtn.innerHTML = detail.is_favorite ? "&#9733; Favorito" : "&#9734; Favoritar";
 
   const libObj = state.libraries.find((l) => l.id === detail.library_id);
@@ -779,7 +1155,7 @@ async function openSeriesDetail(seriesId) {
     statusLabels[detail.status] || "",
     detail.language,
     `Leitura ${detail.reading_direction.toUpperCase()}`,
-    `${detail.total_pages} páginas`,
+    `${formatNumber(detail.total_pages)} páginas`,
   ]
     .filter(Boolean)
     .join(" • ");
@@ -827,7 +1203,7 @@ async function openSeriesDetail(seriesId) {
       else if (p.percent < 99) remainingPages += Math.max(0, c.page_count - (p.page_index + 1));
     }
     etaEl.textContent = remainingPages > 0
-      ? `~${Math.max(1, Math.round(remainingPages / 2.5))} min restantes (${remainingPages} págs)`
+      ? `~${formatNumber(Math.max(1, Math.round(remainingPages / 2.5)))} min restantes (${formatNumber(remainingPages)} págs)`
       : "Série concluída ✓";
   }
 
@@ -838,7 +1214,7 @@ async function openSeriesDetail(seriesId) {
   detailCoverEl.classList.toggle("has-zoom", !!detail.has_cover);
   if (detail.has_cover) {
     const dcUrl = `/api/series/${detail.id}/cover?t=${encodeURIComponent(detail.updated_at)}`;
-    detailCoverEl.innerHTML = `<img src="${dcUrl}" data-zoom-src="${dcUrl}" data-zoom-title="${esc(detail.title)}" data-zoom-sub="${esc(detail.author || detail.language)}" title="Clique para ampliar a capa" alt="${esc(detail.title)}" /><button type="button" class="cover-zoom-btn" data-zoom-src="${dcUrl}" data-zoom-title="${esc(detail.title)}" data-zoom-sub="${esc(detail.author || detail.language)}" title="Ampliar capa">${ZOOM_SVG}</button>`;
+    detailCoverEl.innerHTML = `<img src="${dcUrl}" data-zoom-src="${dcUrl}" data-zoom-title="${esc(detail.title)}" data-zoom-sub="${esc(detail.author || detail.language)}" title="Clique para ampliar a capa" alt="Capa de ${esc(detail.title)}" /><button type="button" class="cover-zoom-btn" data-zoom-src="${dcUrl}" data-zoom-title="${esc(detail.title)}" data-zoom-sub="${esc(detail.author || detail.language)}" title="Ampliar capa" aria-label="Ampliar capa de ${esc(detail.title)}">${ZOOM_SVG}</button>`;
   } else {
     detailCoverEl.innerHTML = `<div class="cover-placeholder">${esc(detail.title)}</div>`;
   }
@@ -860,17 +1236,23 @@ async function openSeriesDetail(seriesId) {
             <div class="list-item">
               <div class="list-item-main">
                 <div class="list-item-title">${volBadge} Cap. ${esc(ch.number)} ${ch.title ? `— ${esc(ch.title)}` : ""} ${progBadge}</div>
-                <div class="list-item-sub">${ch.page_count} págs • ${formatBytes(ch.size_bytes)} • fonte: ${esc(ch.source_name)}</div>
+                <div class="list-item-sub">${formatNumber(ch.page_count)} págs • ${formatBytes(ch.size_bytes)} • fonte: ${esc(ch.source_name)}</div>
               </div>
               <div class="btn-group">
-                <button class="btn btn-primary btn-xs" data-read-ch="${ch.id}" data-read-name="${esc(detail.title)} — Cap. ${esc(ch.number)}">Ler</button>
-                <button class="btn btn-ghost btn-xs" data-toggle-ch-read="${ch.id}" data-ch-is-read="${isRead ? "1" : "0"}" title="Alternar lido/não lido">${isRead ? "Desmarcar" : "Lido"}</button>
-                <button class="btn btn-ghost btn-xs" data-edit-ch-meta="${ch.id}" title="Editar número, título ou volume">Info</button>
-                <button class="btn btn-ghost btn-xs" data-cover-ch="${ch.id}" title="Usar página 1 como capa da série">Capa</button>
-                <button class="btn btn-secondary btn-xs" data-edit-ch="${ch.id}" data-edit-name="Cap. ${esc(ch.number)}">Páginas</button>
-                <button class="btn btn-secondary btn-xs" data-edit-bubbles-ch="${ch.id}" data-bubbles-title="${esc(detail.title)} — Cap. ${esc(ch.number)}">Balões</button>
-                <a class="btn btn-ghost btn-xs" href="/opds/download/chapter/${ch.id}">CBZ</a>
-                <button class="btn btn-danger btn-xs" data-del-ch="${ch.id}">&times;</button>
+                <button type="button" class="btn btn-primary btn-xs" data-read-ch="${ch.id}" data-read-name="${esc(detail.title)} — Cap. ${esc(ch.number)}">Ler</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-edit-bubbles-ch="${ch.id}" data-bubbles-title="${esc(detail.title)} — Cap. ${esc(ch.number)}">Balões</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-edit-ch="${ch.id}" data-edit-name="Cap. ${esc(ch.number)}">Páginas</button>
+                <details class="row-menu">
+                  <summary class="btn btn-ghost btn-xs" aria-label="Mais ações para Cap. ${esc(ch.number)}" title="Mais ações">&hellip;</summary>
+                  <div class="row-menu-pop">
+                    <button type="button" class="row-menu-item" data-toggle-ch-read="${ch.id}" data-ch-is-read="${isRead ? "1" : "0"}">${isRead ? "Marcar como não lido" : "Marcar como lido"}</button>
+                    <button type="button" class="row-menu-item" data-edit-ch-meta="${ch.id}">Editar informações</button>
+                    <button type="button" class="row-menu-item" data-cover-ch="${ch.id}">Usar pág. 1 como capa</button>
+                    <a class="row-menu-item" href="/opds/download/chapter/${ch.id}">Baixar CBZ</a>
+                    <div class="row-menu-divider"></div>
+                    <button type="button" class="row-menu-item danger" data-del-ch="${ch.id}" data-del-ch-label="Cap. ${esc(ch.number)}">Excluir capítulo</button>
+                  </div>
+                </details>
               </div>
             </div>`;
         })
@@ -923,7 +1305,7 @@ function renderSeriesVolumes(volData) {
       const expPill = readyExp ? `<span class="volume-export-pill">${esc(readyExp.format.toUpperCase())} pronto</span>` : "";
       const primaryBtn = readyExp
         ? `<a class="btn btn-primary btn-xs grow-1" href="/api/exports/${readyExp.id}/download">Baixar ${esc(readyExp.format.toUpperCase())}</a>
-           <button type="button" class="btn btn-ghost btn-xs" data-vol-export="${esc(v.volume)}" title="Regerar arquivo deste volume">&#8635;</button>`
+           <button type="button" class="btn btn-ghost btn-xs" data-vol-export="${esc(v.volume)}" title="Regerar arquivo deste volume" aria-label="Regerar arquivo do Vol. ${esc(v.volume)}">&#8635;</button>`
         : `<button type="button" class="btn btn-primary btn-xs grow-1" data-vol-export="${esc(v.volume)}">Gerar Arquivo</button>`;
       return `
         <div class="volume-card">
@@ -1000,8 +1382,108 @@ $("#btn-vol-auto-assign").addEventListener("click", async () => {
       body: JSON.stringify({ chapters_per_volume: cpv, start_volume: 1, overwrite_existing: true }),
     });
     toast(`Volumes organizados (${cpv} capítulos por volume)!`);
-    await openSeriesDetail(state.activeSeries.id);
+    await openSeriesDetail(state.activeSeries.id, { replaceHistory: true });
   } catch (err) { toast(err.message, "error"); }
+});
+
+async function runAutoFetchVolumeCovers({ overwriteExisting = false, queryOverride = null } = {}) {
+  if (!state.activeSeries) return;
+  const vols = state.activeVolumesData?.volumes || [];
+  if (!vols.length) {
+    toast("Organize os volumes primeiro clicando em 'Organizar Volumes'.", "error");
+    return;
+  }
+
+  const btn = $("#btn-vol-auto-covers");
+  const statusEl = $("#vol-covers-status");
+  const targetCount = overwriteExisting ? vols.length : vols.filter((v) => !v.has_custom_cover).length;
+  const prevLabel = btn ? btn.textContent : "Buscar Capas (Lote)";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Buscando capas...";
+  }
+  renderInlineProgress(
+    statusEl,
+    `Buscando capas oficiais online para ${targetCount || vols.length} volume(s) de "${queryOverride || state.activeSeries.title}"...`,
+    { indeterminate: true }
+  );
+
+  try {
+    const res = await api(`/api/series/${state.activeSeries.id}/volumes/covers/auto-fetch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        overwrite_existing: overwriteExisting,
+        query: queryOverride || null,
+      }),
+    });
+    if (res.volumes_data) {
+      state.activeVolumesData = res.volumes_data;
+      renderSeriesVolumes(res.volumes_data);
+    }
+    const parts = [];
+    if (res.updated_count > 0) parts.push(`${res.updated_count} capa(s) definida(s)`);
+    if (res.skipped_count > 0) parts.push(`${res.skipped_count} mantida(s)`);
+    if (res.not_found_volumes?.length) parts.push(`sem capa online: Vol. ${res.not_found_volumes.join(", ")}`);
+    const summary = parts.length
+      ? `Capas (${res.matched_title}): ${parts.join(" • ")}.`
+      : `Nenhuma capa nova encontrada para "${res.matched_title}".`;
+    toast(summary, res.updated_count > 0 ? "ok" : "error");
+    if (statusEl) {
+      const retryBtn =
+        res.updated_count === 0 || (res.not_found_volumes && res.not_found_volumes.length)
+          ? ` <button type="button" class="btn btn-ghost btn-xs" id="btn-vol-covers-retry">Tentar outro nome</button>`
+          : "";
+      statusEl.innerHTML = `<div class="inline-progress"><div class="inline-progress-head"><span>${esc(summary)}</span>${retryBtn}</div></div>`;
+      statusEl.querySelector("#btn-vol-covers-retry")?.addEventListener("click", promptVolumeCoversQuery);
+    }
+  } catch (err) {
+    toast(err.message, "error");
+    if (statusEl) {
+      statusEl.innerHTML = `<div class="inline-progress error"><div class="inline-progress-head"><span>${esc(err.message)}</span><button type="button" class="btn btn-secondary btn-xs" id="btn-vol-covers-retry">Buscar com outro nome</button></div></div>`;
+      statusEl.querySelector("#btn-vol-covers-retry")?.addEventListener("click", promptVolumeCoversQuery);
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevLabel;
+    }
+  }
+}
+
+async function promptVolumeCoversQuery() {
+  if (!state.activeSeries) return;
+  const alt = await uiPrompt({
+    title: "Buscar capas com outro nome",
+    message: "Informe o nome em inglês, japonês (romaji) ou título alternativo do mangá.",
+    label: "Nome do mangá",
+    placeholder: "Ex: Toukyou Ghoul, Koe no Katachi",
+    defaultValue: state.activeSeries.title || "",
+    confirmLabel: "Buscar capas",
+  });
+  if (!alt || !alt.trim()) return;
+  await runAutoFetchVolumeCovers({ overwriteExisting: true, queryOverride: alt.trim() });
+}
+
+$("#btn-vol-auto-covers")?.addEventListener("click", async () => {
+  if (!state.activeSeries) return;
+  const vols = state.activeVolumesData?.volumes || [];
+  if (!vols.length) {
+    toast("Organize os volumes primeiro clicando em 'Organizar Volumes'.", "error");
+    return;
+  }
+  const missingCount = vols.filter((v) => !v.has_custom_cover).length;
+  if (missingCount === 0) {
+    const ok = await uiConfirm({
+      title: "Substituir capas dos volumes",
+      message: `Todos os ${vols.length} volume(s) já possuem capa definida. Deseja buscar novamente online e substituir todas?`,
+      confirmLabel: "Substituir capas",
+    });
+    if (!ok) return;
+    await runAutoFetchVolumeCovers({ overwriteExisting: true });
+  } else {
+    await runAutoFetchVolumeCovers({ overwriteExisting: false });
+  }
 });
 
 async function exportVolumesBulk(onlyComplete) {
@@ -1123,7 +1605,7 @@ function renderExportRow(e) {
         ${bubblesBtn}
         ${usbBtn}
         <a class="btn btn-primary btn-xs" href="/api/exports/${e.id}/download">Baixar</a>
-        <button class="btn btn-danger btn-xs" data-del-exp="${e.id}">&times;</button>
+        <button type="button" class="btn btn-danger btn-xs" data-del-exp="${e.id}" aria-label="Remover exportação ${esc(e.title)}">&times;</button>
       </div>
     </div>`;
 }
@@ -1185,20 +1667,35 @@ function bindChapterAndExportButtons() {
   });
   $$("[data-del-ch]").forEach((b) => {
     b.onclick = async () => {
-      if (!confirm("Remover este capítulo?")) return;
+      const menu = b.closest("details.row-menu");
+      if (menu) menu.open = false;
+      const lbl = b.dataset.delChLabel || "este capítulo";
+      const ok = await uiConfirm({
+        title: "Excluir capítulo",
+        message: `Remover permanentemente ${lbl} e todas as suas páginas do disco?`,
+        confirmLabel: "Excluir capítulo",
+        danger: true,
+      });
+      if (!ok) return;
       await api(`/api/chapters/${b.dataset.delCh}`, { method: "DELETE" });
       toast("Capítulo removido");
-      if (state.activeSeries) openSeriesDetail(state.activeSeries.id);
+      if (state.activeSeries) openSeriesDetail(state.activeSeries.id, { replaceHistory: true });
       loadLibrary();
       loadDashboard();
     };
   });
   $$("[data-del-exp]").forEach((b) => {
     b.onclick = async () => {
-      if (!confirm("Remover arquivo exportado?")) return;
+      const ok = await uiConfirm({
+        title: "Remover arquivo exportado",
+        message: "Remover este arquivo pronto do disco?",
+        confirmLabel: "Remover arquivo",
+        danger: true,
+      });
+      if (!ok) return;
       await api(`/api/exports/${b.dataset.delExp}`, { method: "DELETE" });
       toast("Exportação removida");
-      if (state.activeSeries) openSeriesDetail(state.activeSeries.id);
+      if (state.activeSeries) openSeriesDetail(state.activeSeries.id, { replaceHistory: true });
       loadAllExports();
       loadDashboard();
     };
@@ -1305,7 +1802,13 @@ $("#btn-editor-select-blanks").addEventListener("click", () => {
 $("#btn-editor-delete-sel").addEventListener("click", async () => {
   const indices = $$('input[name="ed-del"]:checked').map((c) => Number(c.value));
   if (!indices.length) { toast("Marque ao menos uma página para excluir.", "error"); return; }
-  if (!confirm(`Excluir ${indices.length} página(s) deste capítulo?`)) return;
+  const ok = await uiConfirm({
+    title: "Excluir páginas selecionadas",
+    message: `Excluir permanentemente ${indices.length} página(s) deste capítulo?`,
+    confirmLabel: "Excluir páginas",
+    danger: true,
+  });
+  if (!ok) return;
   try {
     await api(`/api/chapters/${state.editor.chapterId}/pages/delete`, {
       method: "POST",
@@ -1381,25 +1884,35 @@ $("#btn-close-health").addEventListener("click", () => $("#series-health-panel")
 $("#btn-back-library").addEventListener("click", () => {
   state.activeSeries = null;
   $("#series-detail").classList.add("hidden");
+  $("#library-view-header")?.classList.remove("hidden");
   $("#dashboard-strip").classList.remove("hidden");
   $("#quick-shelf-bar").classList.remove("hidden");
   $("#library-filters-bar").classList.toggle("hidden", !state.filtersOpen);
   $("#library-grid").classList.remove("hidden");
+  syncUrlState("library", null);
   renderLibraryGrid();
   loadDashboard();
 });
 
 $("#btn-detail-delete").addEventListener("click", async () => {
   if (!state.activeSeries) return;
-  if (!confirm(`Excluir "${state.activeSeries.title}" e todos os seus capítulos/exportações?`)) return;
+  const ok = await uiConfirm({
+    title: `Excluir "${state.activeSeries.title}"`,
+    message: `Excluir permanentemente "${state.activeSeries.title}", incluindo todos os capítulos, capas e arquivos exportados?`,
+    confirmLabel: "Excluir série",
+    danger: true,
+  });
+  if (!ok) return;
   await api(`/api/series/${state.activeSeries.id}`, { method: "DELETE" });
   toast("Série excluída");
   state.activeSeries = null;
   $("#series-detail").classList.add("hidden");
+  $("#library-view-header")?.classList.remove("hidden");
   $("#dashboard-strip").classList.remove("hidden");
   $("#quick-shelf-bar").classList.remove("hidden");
   $("#library-filters-bar").classList.toggle("hidden", !state.filtersOpen);
   $("#library-grid").classList.remove("hidden");
+  syncUrlState("library", null, true);
   await Promise.all([loadLibrariesAndCategories(), loadLibrary(), loadAllExports(), loadDashboard()]);
 });
 
@@ -1507,7 +2020,13 @@ $("#btn-detail-add-list").addEventListener("click", async () => {
   if (!state.activeSeries) return;
   await loadReadingLists();
   if (!state.readingLists.length) {
-    const name = prompt("Você ainda não tem uma Lista de Leitura. Digite o nome da primeira lista:");
+    const name = await uiPrompt({
+      title: "Criar primeira Lista de Leitura",
+      message: "Você ainda não tem uma Lista de Leitura cadastrada.",
+      label: "Nome da lista",
+      placeholder: "Ex: Para ler no Kindle, Favoritos",
+      confirmLabel: "Criar lista",
+    });
     if (!name || !name.trim()) return;
     await api("/api/reading-lists", {
       method: "POST",
@@ -1576,7 +2095,7 @@ async function loadBookmarks() {
         </div>
         <div class="btn-group">
           <button class="btn btn-primary btn-xs" data-bm-open="${b.series_id}:${b.chapter_id}:${b.page_index}" data-bm-label="${esc(b.series_title)} — Cap. ${esc(b.chapter_number)}">Abrir</button>
-          <button class="btn btn-danger btn-xs" data-bm-del="${b.id}">&times;</button>
+          <button type="button" class="btn btn-danger btn-xs" data-bm-del="${b.id}" aria-label="Remover marcador da página ${b.page_index + 1}">&times;</button>
         </div>
       </div>`
     )
@@ -1620,7 +2139,7 @@ async function loadReadingLists() {
           </div>
           <div class="btn-group">
             <a href="/opds/reading-lists/${rl.id}" target="_blank" class="btn btn-ghost btn-xs">OPDS</a>
-            <button class="btn btn-danger btn-xs" data-del-rl="${rl.id}">&times;</button>
+            <button type="button" class="btn btn-danger btn-xs" data-del-rl="${rl.id}" aria-label="Excluir lista ${esc(rl.name)}">&times;</button>
           </div>
         </div>
         <div class="list-stack">
@@ -1636,9 +2155,9 @@ async function loadReadingLists() {
                       </div>
                       <div class="btn-group">
                         <button class="btn btn-primary btn-xs" data-rl-open="${it.series_id}:${it.chapter_id || ""}">${it.chapter_id ? "Ler" : "Abrir"}</button>
-                        <button class="btn btn-ghost btn-xs" data-rl-move="${rl.id}:${idx}:-1" ${idx === 0 ? "disabled" : ""}>&uarr;</button>
-                        <button class="btn btn-ghost btn-xs" data-rl-move="${rl.id}:${idx}:1" ${idx === rl.items.length - 1 ? "disabled" : ""}>&darr;</button>
-                        <button class="btn btn-danger btn-xs" data-rl-del-item="${rl.id}:${it.id}">&times;</button>
+                        <button type="button" class="btn btn-ghost btn-xs" data-rl-move="${rl.id}:${idx}:-1" aria-label="Mover item para cima" ${idx === 0 ? "disabled" : ""}>&uarr;</button>
+                        <button type="button" class="btn btn-ghost btn-xs" data-rl-move="${rl.id}:${idx}:1" aria-label="Mover item para baixo" ${idx === rl.items.length - 1 ? "disabled" : ""}>&darr;</button>
+                        <button type="button" class="btn btn-danger btn-xs" data-rl-del-item="${rl.id}:${it.id}" aria-label="Remover item da lista">&times;</button>
                       </div>
                     </div>`
                   )
@@ -1652,7 +2171,13 @@ async function loadReadingLists() {
 
   $$("[data-del-rl]").forEach((b) => {
     b.onclick = async () => {
-      if (!confirm("Excluir esta lista de leitura?")) return;
+      const ok = await uiConfirm({
+        title: "Excluir lista de leitura",
+        message: "Excluir esta lista de leitura? Suas séries continuarão intactas na biblioteca.",
+        confirmLabel: "Excluir lista",
+        danger: true,
+      });
+      if (!ok) return;
       await api(`/api/reading-lists/${b.dataset.delRl}`, { method: "DELETE" });
       toast("Lista removida");
       loadReadingLists();
@@ -1936,6 +2461,7 @@ function showLibraryGridView() {
   state.activeSeries = null;
   switchView("library");
   $("#series-detail").classList.add("hidden");
+  $("#library-view-header")?.classList.remove("hidden");
   $("#dashboard-strip").classList.remove("hidden");
   $("#quick-shelf-bar").classList.remove("hidden");
   $("#library-filters-bar").classList.toggle("hidden", !state.filtersOpen);
@@ -2215,7 +2741,11 @@ function openImportModal(preselectSeriesId = null) {
     (j) => j.kind === "local_import" && (j.status === "running" || j.status === "queued")
   );
   if (runningLocal) {
-    $$("[data-import-tab]").forEach((t) => t.classList.toggle("active", t.dataset.importTab === "local"));
+    $$("[data-import-tab]").forEach((t) => {
+      const act = t.dataset.importTab === "local";
+      t.classList.toggle("active", act);
+      t.setAttribute("aria-selected", act ? "true" : "false");
+    });
     $("#import-pane-upload").classList.add("hidden");
     $("#import-pane-local").classList.remove("hidden");
     openModal("modal-import");
@@ -2235,10 +2765,17 @@ function openImportModal(preselectSeriesId = null) {
 
 $("#btn-open-import").addEventListener("click", () => openImportModal());
 $("#btn-empty-import").addEventListener("click", () => openImportModal());
+$("#btn-empty-import").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openImportModal(); }
+});
 
 $$("[data-import-tab]").forEach((tab) => {
   tab.addEventListener("click", () => {
-    $$("[data-import-tab]").forEach((t) => t.classList.toggle("active", t === tab));
+    $$("[data-import-tab]").forEach((t) => {
+      const act = t === tab;
+      t.classList.toggle("active", act);
+      t.setAttribute("aria-selected", act ? "true" : "false");
+    });
     const mode = tab.dataset.importTab;
     $("#import-pane-upload").classList.toggle("hidden", mode !== "upload");
     $("#import-pane-local").classList.toggle("hidden", mode !== "local");
@@ -2695,7 +3232,14 @@ $("#btn-reader-next").addEventListener("click", () => stepReader(state.reader.mo
 $("#btn-reader-bookmark").addEventListener("click", async () => {
   const r = state.reader;
   if (!r.seriesId || !r.chapterId) return;
-  const note = prompt(`Salvar marcador na Página ${r.index + 1} — anotação opcional:`, "");
+  const note = await uiPrompt({
+    title: `Marcar página ${r.index + 1}`,
+    message: "Adicione uma anotação opcional para lembrar desta cena.",
+    label: "Anotação (opcional)",
+    placeholder: "Ex: Início da luta, diálogo importante...",
+    defaultValue: "",
+    confirmLabel: "Salvar marcador",
+  });
   if (note === null) return;
   try {
     await api("/api/bookmarks", {
@@ -2726,16 +3270,14 @@ $("#reader-stage").addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if ($("#modal-reader").classList.contains("hidden")) return;
+  // Ignore reader hotkeys when a stacked dialog (like bookmark prompt) is open on top
+  if (_modalStack.length && _modalStack[_modalStack.length - 1].id !== "modal-reader") return;
+  const tag = (document.activeElement?.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "select" || tag === "textarea") return;
   if (e.key === "ArrowLeft") $("#btn-reader-prev").click();
   if (e.key === "ArrowRight") $("#btn-reader-next").click();
   if (e.key.toLowerCase() === "f") $("#btn-reader-fullscreen").click();
   if (e.key.toLowerCase() === "b") $("#btn-reader-bookmark").click();
-  if (e.key === "Escape") {
-    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
-    closeModal("modal-reader");
-    if (state.activeSeries) openSeriesDetail(state.activeSeries.id);
-    loadDashboard();
-  }
 });
 
 // ---- Converter Studio, Presets, Live Preview, Batch & Jobs ----
@@ -2806,7 +3348,7 @@ function renderPresetCards() {
     .map(
       (p) => `
       <div class="preset-card ${p.id === state.selectedPresetId ? "active" : ""}" data-preset="${esc(p.id)}">
-        ${p.is_custom ? `<button type="button" class="preset-del" data-del-preset="${esc(p.id)}" title="Remover preset">&times;</button>` : ""}
+        ${p.is_custom ? `<button type="button" class="preset-del" data-del-preset="${esc(p.id)}" title="Remover preset" aria-label="Remover preset ${esc(p.name)}">&times;</button>` : ""}
         <div class="preset-name">${esc(p.name)}</div>
         <div class="preset-desc">${esc(p.description || "Preset customizado")}</div>
       </div>`
@@ -2861,7 +3403,12 @@ function applyPresetToForm(presetId) {
 }
 
 $("#btn-save-custom-preset").addEventListener("click", async () => {
-  const name = prompt("Nome do seu preset customizado (ex: Boox Palma, Remarkable 2):");
+  const name = await uiPrompt({
+    title: "Salvar preset customizado",
+    label: "Nome do dispositivo / preset",
+    placeholder: "Ex: Boox Palma, Remarkable 2",
+    confirmLabel: "Salvar preset",
+  });
   if (!name || !name.trim()) return;
   const opts = readConverterEngineOptions();
   try {
@@ -3177,7 +3724,7 @@ async function loadOpdsFeeds() {
       (f) => `
       <div class="btn-group">
         <button class="btn btn-secondary btn-xs" data-open-feed="${f.id}" data-feed-url="${esc(f.url)}">${esc(f.name)}</button>
-        <button class="btn btn-ghost btn-xs" data-del-feed="${f.id}">&times;</button>
+        <button type="button" class="btn btn-ghost btn-xs" data-del-feed="${f.id}" aria-label="Remover catálogo ${esc(f.name)}">&times;</button>
       </div>`
     )
     .join("");
@@ -3345,7 +3892,7 @@ async function loadWatches() {
         <div class="btn-group">
           <button class="btn btn-secondary btn-xs" data-check-watch="${w.id}">Checar</button>
           ${w.new_chapters_count > 0 && w.source_type === "plugin" ? `<button class="btn btn-primary btn-xs" data-imp-watch="${w.id}">Importar Novos</button>` : ""}
-          <button class="btn btn-danger btn-xs" data-del-watch="${w.id}">&times;</button>
+          <button type="button" class="btn btn-danger btn-xs" data-del-watch="${w.id}" aria-label="Remover monitoramento">&times;</button>
         </div>
       </div>`
     )
@@ -3470,7 +4017,7 @@ async function loadPlugins() {
           <strong>${esc(c.name)}</strong>
           <div class="btn-group">
             <span class="tag">${c.runtime === "cli_jsonrpc" ? "Externo" : (c.builtin ? "Integrado" : "Instalado")}</span>
-            ${!c.builtin && c.source_file ? `<button class="btn btn-danger btn-xs" data-uninstall-plugin="${esc(c.source_file)}" title="Desinstalar plugin">&times;</button>` : ""}
+            ${!c.builtin && c.source_file ? `<button type="button" class="btn btn-danger btn-xs" data-uninstall-plugin="${esc(c.source_file)}" title="Desinstalar plugin" aria-label="Desinstalar plugin ${esc(c.name)}">&times;</button>` : ""}
           </div>
         </div>
         <div class="small muted">${esc(c.description)}</div>
@@ -3489,7 +4036,13 @@ async function loadPlugins() {
   $$("[data-cfg-connector]").forEach((b) => { b.onclick = () => openPluginSettings(b.dataset.cfgConnector); });
   $$("[data-uninstall-plugin]").forEach((b) => {
     b.onclick = async () => {
-      if (!confirm(`Remover o plugin "${b.dataset.uninstallPlugin}" da pasta plugins/?`)) return;
+      const ok = await uiConfirm({
+        title: "Remover plugin instalado",
+        message: `Remover o plugin "${b.dataset.uninstallPlugin}" da pasta plugins/?`,
+        confirmLabel: "Remover plugin",
+        danger: true,
+      });
+      if (!ok) return;
       await api(`/api/plugins/installed/${encodeURIComponent(b.dataset.uninstallPlugin)}`, { method: "DELETE" });
       toast("Plugin removido!");
       loadPlugins();
@@ -3505,18 +4058,21 @@ async function openPluginSettings(connectorId) {
   $("#plugin-settings-title").textContent = `Configurar: ${data.name}`;
 
   $("#plugin-settings-form").innerHTML = data.schema
-    .map((f) => {
+    .map((f, idx) => {
       const val = data.values[f.key] ?? f.default ?? "";
+      const fid = `pset-field-${idx}`;
       let control = "";
       if (f.type === "boolean") {
-        control = `<label class="toggle"><input type="checkbox" data-pset-key="${esc(f.key)}" ${val ? "checked" : ""} /><span>${esc(f.label)}</span></label>`;
+        control = `<label class="toggle"><input type="checkbox" id="${fid}" data-pset-key="${esc(f.key)}" ${val ? "checked" : ""} /><span>${esc(f.label)}</span></label>`;
       } else if (f.type === "select") {
-        control = `<label>${esc(f.label)}</label><select class="input" data-pset-key="${esc(f.key)}">${(f.options || []).map((o) => `<option value="${esc(o)}" ${String(val) === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
-      } else {
-        const itype = f.type === "password" ? "password" : (f.type === "number" ? "number" : "text");
-        const hasSecret = f.type === "password" && (data.configured_secrets || []).includes(f.key);
+        control = `<label for="${fid}">${esc(f.label)}</label><select id="${fid}" class="input" data-pset-key="${esc(f.key)}">${(f.options || []).map((o) => `<option value="${esc(o)}" ${String(val) === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+      } else if (f.type === "password") {
+        const hasSecret = (data.configured_secrets || []).includes(f.key);
         const placeholder = hasSecret ? "•••••••• (deixe vazio para manter)" : (f.placeholder || "");
-        control = `<label>${esc(f.label)}</label><input type="${itype}" class="input" data-pset-key="${esc(f.key)}" value="${esc(val)}" placeholder="${esc(placeholder)}" />`;
+        control = `<label for="${fid}">${esc(f.label)}</label><div class="password-field-wrap"><input type="password" id="${fid}" class="input" data-pset-key="${esc(f.key)}" value="${esc(val)}" placeholder="${esc(placeholder)}" autocomplete="current-password" /><button type="button" class="password-toggle-btn" data-toggle-password="${fid}" aria-label="Mostrar senha" aria-pressed="false">${EYE_SVG}</button></div>`;
+      } else {
+        const itype = f.type === "number" ? "number" : "text";
+        control = `<label for="${fid}">${esc(f.label)}</label><input type="${itype}" id="${fid}" class="input" data-pset-key="${esc(f.key)}" value="${esc(val)}" placeholder="${esc(f.placeholder || "")}" />`;
       }
       return `<div class="form-group">${control}${f.description ? `<small class="muted">${esc(f.description)}</small>` : ""}</div>`;
     })
@@ -3559,7 +4115,7 @@ async function loadPluginRepos() {
       (r) => `
       <div class="btn-group">
         <button class="btn btn-secondary btn-xs" data-open-repo="${r.id}">${esc(r.name)}</button>
-        <button class="btn btn-ghost btn-xs" data-del-repo="${r.id}">&times;</button>
+        <button type="button" class="btn btn-ghost btn-xs" data-del-repo="${r.id}" aria-label="Remover repositório ${esc(r.name)}">&times;</button>
       </div>`
     )
     .join("");
@@ -3864,7 +4420,7 @@ async function loadExportTargets() {
           <div class="list-item-title">${esc(t.name)} <span class="tag ${t.exists ? "tag-ok" : ""}">${t.exists ? "Disponível" : "Desconectado"}</span></div>
           <div class="list-item-sub"><code>${esc(t.path)}</code></div>
         </div>
-        <button class="btn btn-danger btn-xs" data-del-target="${t.id}">&times;</button>
+        <button type="button" class="btn btn-danger btn-xs" data-del-target="${t.id}" aria-label="Remover destino ${esc(t.name)}">&times;</button>
       </div>`
     )
     .join("");
@@ -3915,6 +4471,8 @@ function applyPreferences(prefs) {
 
   const brand = $("#brand-display-name");
   if (brand) brand.textContent = p.server_display_name || "KomaHub";
+  const mBrand = $("#mobile-brand-name");
+  if (mBrand) mBrand.textContent = p.server_display_name || "KomaHub";
   document.title = `${p.server_display_name || "KomaHub"} — Biblioteca de Mangás`;
 
   const themeLbl = $("#sidebar-theme-label");
@@ -3932,9 +4490,39 @@ function applyPreferences(prefs) {
   const prefFreeText = $("#pref-bubble-free-text");
   if (prefFreeText) prefFreeText.checked = !!p.bubble_include_free_text;
 
-  $$("[data-pick-theme]").forEach((b) => b.classList.toggle("active", b.dataset.pickTheme === p.theme));
-  $$("[data-pick-accent]").forEach((b) => b.classList.toggle("active", b.dataset.pickAccent === p.accent));
+  $$("[data-pick-theme]").forEach((b) => {
+    const active = b.dataset.pickTheme === p.theme;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  $$("[data-pick-accent]").forEach((b) => {
+    const active = b.dataset.pickAccent === p.accent;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", active ? "true" : "false");
+  });
 }
+
+function setSettingsDirty(dirty) {
+  const btn = $("#btn-save-settings");
+  if (!btn) return;
+  btn.classList.toggle("btn-dirty", !!dirty);
+  if (!btn.disabled) {
+    btn.textContent = dirty ? "Salvar Alterações" : "Salvar Configurações";
+  }
+}
+
+[
+  "#set-server-name", "#set-grid-density", "#set-default-lang", "#set-show-stats", "#set-default-dir",
+  "#set-reader-mode", "#set-reader-fit", "#set-reader-filter", "#set-reader-autonext",
+  "#set-conv-preset", "#set-conv-format", "#set-conv-quality", "#set-conv-maxmb",
+  "#pref-generate-bubbles", "#pref-bubble-confidence", "#pref-bubble-free-text",
+].forEach((sel) => {
+  const el = $(sel);
+  if (el) {
+    el.addEventListener("input", () => setSettingsDirty(true));
+    el.addEventListener("change", () => setSettingsDirty(true));
+  }
+});
 
 function populateSettingsForm() {
   const p = state.prefs;
@@ -3996,6 +4584,7 @@ $("#btn-quick-theme").addEventListener("click", () => {
 });
 
 $("#btn-save-settings").addEventListener("click", async () => {
+  const saveBtn = $("#btn-save-settings");
   const maxRaw = $("#set-conv-maxmb").value.trim();
   const payload = {
     server_display_name: $("#set-server-name").value.trim() || "KomaHub",
@@ -4016,6 +4605,8 @@ $("#btn-save-settings").addEventListener("click", async () => {
     bubble_default_confidence: Math.min(0.95, Math.max(0.05, Number($("#pref-bubble-confidence").value) || 0.35)),
     bubble_include_free_text: $("#pref-bubble-free-text").checked,
   };
+  saveBtn.disabled = true;
+  saveBtn.textContent = "Salvando...";
   try {
     const saved = await patchPreferences(payload);
     state.selectedPresetId = saved.converter_default_preset;
@@ -4024,16 +4615,27 @@ $("#btn-save-settings").addEventListener("click", async () => {
     $("#conv-format").value = saved.converter_default_format;
     $("#conv-quality").value = saved.converter_default_quality;
     $("#conv-maxmb").value = saved.converter_default_max_mb ?? "";
+    setSettingsDirty(false);
   } catch (err) {
     toast(err.message, "error");
+  } finally {
+    saveBtn.disabled = false;
+    setSettingsDirty(saveBtn.classList.contains("btn-dirty"));
   }
 });
 
 $("#btn-reset-settings").addEventListener("click", async () => {
-  if (!confirm("Restaurar todas as configurações de aparência, leitor e estúdio para os padrões?")) return;
+  const ok = await uiConfirm({
+    title: "Restaurar padrões",
+    message: "Restaurar todas as configurações de aparência, leitor e estúdio para os valores originais?",
+    confirmLabel: "Restaurar padrões",
+    danger: true,
+  });
+  if (!ok) return;
   const defaults = await api("/api/settings/reset", { method: "POST" });
   applyPreferences(defaults);
   populateSettingsForm();
+  setSettingsDirty(false);
   toast("Configurações restauradas!");
 });
 
@@ -4064,13 +4666,27 @@ async function loadSystemInfo() {
   } catch {}
 }
 
-// ---- Command Palette (Ctrl+K) ----
+// ---- Command Palette (Ctrl+K) with Full Keyboard Navigation ----
+
+let _cmdkItems = [];
+let _cmdkActiveIdx = 0;
 
 function openCmdk() {
   $("#cmdk-input").value = "";
+  _cmdkActiveIdx = 0;
   renderCmdkResults("");
   openModal("modal-cmdk");
   setTimeout(() => $("#cmdk-input").focus(), 20);
+}
+
+function updateCmdkSelection() {
+  const btns = Array.from($("#cmdk-results").querySelectorAll(".cmdk-item"));
+  btns.forEach((b, i) => {
+    const active = i === _cmdkActiveIdx;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+    if (active) b.scrollIntoView({ block: "nearest" });
+  });
 }
 
 function renderCmdkResults(query) {
@@ -4089,38 +4705,62 @@ function renderCmdkResults(query) {
     ...state.series.map((s) => ({
       label: s.title,
       tag: `${s.chapter_count} cap`,
-      run: () => { switchView("library"); openSeriesDetail(s.id); },
+      run: () => { switchView("library", { keepSeries: true }); openSeriesDetail(s.id); },
     })),
   ];
 
-  const filtered = q ? actions.filter((a) => a.label.toLowerCase().includes(q) || a.tag.toLowerCase().includes(q)) : actions.slice(0, 12);
+  const filtered = (q ? actions.filter((a) => a.label.toLowerCase().includes(q) || a.tag.toLowerCase().includes(q)) : actions).slice(0, 14);
+  _cmdkItems = filtered;
+  _cmdkActiveIdx = 0;
   const box = $("#cmdk-results");
   if (!filtered.length) {
     box.innerHTML = `<div class="small muted" style="padding:12px;">Nenhum resultado para "${esc(query)}".</div>`;
     return;
   }
   box.innerHTML = filtered
-    .slice(0, 14)
-    .map((a, idx) => `<button type="button" class="cmdk-item" data-cmdk-idx="${idx}"><span>${esc(a.label)}</span><span class="tag">${esc(a.tag)}</span></button>`)
+    .map((a, idx) => `<button type="button" role="option" aria-selected="${idx === 0 ? "true" : "false"}" class="cmdk-item${idx === 0 ? " active" : ""}" data-cmdk-idx="${idx}"><span>${esc(a.label)}</span><span class="tag">${esc(a.tag)}</span></button>`)
     .join("");
   $$("[data-cmdk-idx]").forEach((b) => {
     b.onclick = () => {
       closeModal("modal-cmdk");
       filtered[Number(b.dataset.cmdkIdx)].run();
     };
+    b.onmouseenter = () => {
+      _cmdkActiveIdx = Number(b.dataset.cmdkIdx);
+      updateCmdkSelection();
+    };
   });
 }
 
 $("#btn-open-cmdk").addEventListener("click", openCmdk);
 $("#cmdk-input").addEventListener("input", (e) => renderCmdkResults(e.target.value));
+$("#cmdk-input").addEventListener("keydown", (e) => {
+  if (!_cmdkItems.length) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    _cmdkActiveIdx = (_cmdkActiveIdx + 1) % _cmdkItems.length;
+    updateCmdkSelection();
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    _cmdkActiveIdx = (_cmdkActiveIdx - 1 + _cmdkItems.length) % _cmdkItems.length;
+    updateCmdkSelection();
+  } else if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    if (e.isComposing || e.keyCode === 229) return;
+    if (!e.repeat) {
+      const target = _cmdkItems[_cmdkActiveIdx];
+      if (target) {
+        closeModal("modal-cmdk");
+        target.run();
+      }
+    }
+  }
+});
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     if ($("#modal-cmdk").classList.contains("hidden")) openCmdk();
     else closeModal("modal-cmdk");
-  } else if (e.key === "Escape") {
-    if (!$("#modal-cmdk").classList.contains("hidden")) closeModal("modal-cmdk");
-    if (!$("#modal-cover-zoom").classList.contains("hidden")) closeModal("modal-cover-zoom");
   }
 });
 
@@ -4196,9 +4836,14 @@ async function boot() {
   if (state.prefs.converter_default_quality) $("#conv-quality").value = state.prefs.converter_default_quality;
   if (state.prefs.converter_default_max_mb != null) $("#conv-maxmb").value = state.prefs.converter_default_max_mb;
 
-  const initialView = new URLSearchParams(window.location.search).get("view");
-  if (initialView && ["library", "converter", "lists", "explore", "koreader", "settings"].includes(initialView)) {
-    switchView(initialView);
+  const urlParams = new URLSearchParams(window.location.search);
+  const initialView = urlParams.get("view") || "library";
+  const initialSeries = Number(urlParams.get("series") || "");
+  if (initialView === "library" && initialSeries > 0) {
+    switchView("library", { keepSeries: true, replaceHistory: true });
+    openSeriesDetail(initialSeries, { replaceHistory: true }).catch(() => switchView("library", { replaceHistory: true }));
+  } else if (["library", "converter", "lists", "explore", "koreader", "settings"].includes(initialView)) {
+    switchView(initialView, { replaceHistory: true });
   }
 }
 

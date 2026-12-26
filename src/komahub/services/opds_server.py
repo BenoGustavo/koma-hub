@@ -86,7 +86,7 @@ def detect_lan_ip() -> str:
 def make_qr_svg(content: str) -> str:
     qr = segno.make(content, error="m")
     buf = io.BytesIO()
-    qr.save(buf, kind="svg", scale=6, border=2, dark="#f97316", light="#111318", xmldecl=False)
+    qr.save(buf, kind="svg", scale=6, border=3, dark="#111318", light="#ffffff", xmldecl=False)
     return buf.getvalue().decode("utf-8")
 
 
