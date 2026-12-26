@@ -4,14 +4,14 @@
 
 # KomaHub — Ink & Studio Manga Hub
 
-**Hub local 100% open-source, privado e agnóstico de fonte para bibliotecas de mangás e quadrinhos — reunindo Multi-Bibliotecas, Estúdio E-Ink Pro (Kaleido 3 / Carta 4-bit / KEPUB / Auto-Split), Leitor Web Pro com Guided Panel View, OPDS-PSE 1.1, servidor nativo KOReader Sync (`kosync`) e Plataforma de Plugins Python/CLI em um único aplicativo.**
+**Hub local 100% open-source, privado e agnóstico de fonte para bibliotecas de mangás e quadrinhos — reunindo Multi-Bibliotecas, Estúdio E-Ink Pro (Kaleido 3 / Carta 4-bit / KEPUB / Auto-Split), KomaBubbles (Foco Sequencial em Balões com IA + Plugin KOReader), Leitor Web Pro com Guided Panel View, OPDS-PSE 1.1, servidor nativo KOReader Sync (`kosync`) e Plataforma de Plugins Python/CLI em um único aplicativo.**
 
 [![CI](https://github.com/BenoGustavo/koma-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/BenoGustavo/koma-hub/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3B82F6?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/FastAPI-100%25%20Local-059669?style=flat-square&logo=fastapi&logoColor=white)](src/komahub/main.py)
-[![Tests](https://img.shields.io/badge/pytest-26%20passed-F97316?style=flat-square)](#-testes-automatizados)
-[![KOReader Ready](https://img.shields.io/badge/OPDS--PSE%201.1%20%7C%20kosync-ready-6366F1?style=flat-square)](#-koreader-zero-atrito-2-min)
+[![Tests](https://img.shields.io/badge/pytest-81%20passed-F97316?style=flat-square)](#-testes-automatizados)
+[![KOReader Ready](https://img.shields.io/badge/OPDS--PSE%201.1%20%7C%20kosync%20%7C%20KomaBubbles-ready-6366F1?style=flat-square)](#-koreader-zero-atrito-2-min)
 
 [Galeria Visual](#-galeria-visual--ink--studio) • [Comparativo](#-komahub-vs-ferramentas-separadas) • [Recursos](#-principais-recursos) • [Instalação Rápida](#-instalação-rápida) • [KOReader](#-koreader-zero-atrito-2-min) • [SDK de Plugins](#-sdk-de-plugins-python--cli-json-rpc) • [Arquitetura](#%EF%B8%8F-arquitetura) • [Testes](#-testes-automatizados)
 
@@ -52,10 +52,11 @@ Interface redesenhada com o **KomaHub Ink & Studio Design System** (inspirado em
 
 Em vez de manter 3 ou 4 ferramentas separadas (servidor de biblioteca + conversor KCC + servidor `kosync` + scripts de organização), o **KomaHub** unifica o fluxo completo em um único app Python leve:
 
-| Recurso | **KomaHub v1.2** | Servidor Biblioteca Tradicional | Conversor Desktop (ex. KCC) |
+| Recurso | **KomaHub v1.3** | Servidor Biblioteca Tradicional | Conversor Desktop (ex. KCC) |
 | :--- | :---: | :---: | :---: |
 | Licença & Privacidade | **MIT · 100% Local · Zero Telemetria** | Varia | Open Source |
 | Multi-Bibliotecas, Categorias, Listas Ordenadas, **Favoritos & Perfis** | **✅ Nativo** | ✅ Sim | ❌ Não |
+| **KomaBubbles (IA de Balões + Editor Visual + Plugin KOReader)** | **✅ Nativo (extra opcional GPU)** | ❌ Não | ❌ Não |
 | **Construtor de Volumes (Tankōbon) com Capa por Volume** + status de fechamento | **✅ Nativo (injeta capa no CBZ/KEPUB/EPUB/PDF)** | ❌ Não | ❌ Manual |
 | Motor **E-Ink Pro** (Smart Color Kaleido 3, 4-bit Carta, Anti-Moiré, Auto-Levels) | **✅ Nativo + Preview Antes/Depois** | ❌ Não | ⚠️ Sem preview web |
 | Exportação **KEPUB nativo** (Kobo) + **Auto-Split 180 MB** (Kindle) | **✅ Nativo** | ❌ Não | ⚠️ Parcial |
@@ -92,7 +93,13 @@ Em vez de manter 3 ou 4 ferramentas separadas (servidor de biblioteca + converso
 - Modos **Mangá RTL**, **Ocidental LTR**, **Página Dupla**, **Webtoon Contínuo** e **Guided Panel View (Quadro-a-Quadro)** via segmentação recursiva X-Y Cut.
 - Botão **Continuar Lendo** direto no topo da série com tempo estimado, troca de **Capítulo Anterior / Próximo**, barra **scrubber**, zoom (**Ajustar Altura / Largura / Original 100%**), filtros (**Normal / Sépia / E-Ink Alto Contraste**), **Marcadores de página (`B`)**, **Tela Cheia (`F`)** e **pré-carregamento invisível** das próximas páginas.
 
-### 4. Configurações Persistentes & Paleta `Ctrl+K`
+### 4. KomaBubbles — Foco Sequencial em Balões de Fala (IA + KOReader)
+- **Detecção por IA Local (extra opcional `.[bubbles]`):** detecta balões de fala (`ogkalu/comic-text-and-bubble-detector` RT-DETR-v2) e quadros (`mosesb/best-comic-panel-detection` YOLOv12x) rodando localmente em GPU CUDA (ou CPU) — o núcleo do KomaHub permanece 100% leve sem PyTorch obrigatório.
+- **Ordem de Leitura Hierárquica (RTL / LTR + Páginas Duplas):** ordena quadros e balões na sequência real de leitura de mangá (incluindo spreads horizontais) com paridade exata de paginação `.cbz` com o MuPDF do KOReader (incluindo `.webp`).
+- **Editor Visual de Revisão & Ajuste Manual:** revise páginas suspeitas (baixa confiança), mova/redimensione caixas, adicione balões perdidos (`Shift + arrastar`), reordene via drag-and-drop e veja a prévia do pop-up ampliado — suas correções manuais sobrevivem a re-scans e ao `auto_crop` do Estúdio E-Ink.
+- **Plugin Autônomo `komabubbles.koplugin` (KOReader):** pop-up flutuante ampliado no lado oposto ao balão ativo (retrato e paisagem), borda de destaque, **dois toggles independentes** (Foco em Balões + Números `1, 2, 3...` desligados por padrão), gestos configuráveis e atualização E-Ink sem flash preto entre falas.
+
+### 5. Configurações Persistentes & Paleta `Ctrl+K`
 - Tela dedicada de **Configurações** (`/api/settings`) cobrindo **Aparência** (tema, cor de destaque, densidade da grade, nome do servidor), padrões do **Leitor Web**, padrões do **Estúdio E-Ink**, **Watch Folder automático**, **Agendamento Global**, **Destinos USB** e **Sistema/Backup**.
 - Pressione **`Ctrl+K`** em qualquer lugar para saltar instantaneamente para qualquer série, tela ou alternar o tema.
 
@@ -123,6 +130,20 @@ python3 -m venv .venv
 .venv/bin/python run.py
 ```
 
+### Extra opcional: IA de Balões (`KomaBubbles`)
+Para habilitar detecção local de balões de fala no PC (opcional — o KomaHub funciona normalmente sem isso):
+
+```powershell
+# Windows com GPU NVIDIA (CUDA)
+.\.venv\Scripts\pip install -e ".[bubbles]" --extra-index-url https://download.pytorch.org/whl/cu126
+
+# Verificar GPU, baixar modelos e escanear uma pasta/CBZ (ex.: Kindle montado em F:\)
+.\.venv\Scripts\komahub bubbles status
+.\.venv\Scripts\komahub bubbles download-models
+.\.venv\Scripts\komahub bubbles install-plugin "F:\koreader\plugins"
+.\.venv\Scripts\komahub bubbles scan "F:\books\mangas"
+```
+
 Abra **`http://127.0.0.1:8765`** no navegador!
 
 | Endpoint | Uso |
@@ -140,7 +161,8 @@ Abra **`http://127.0.0.1:8765`** no navegador!
 1. Abra a aba **KOReader & Sync** no KomaHub.
 2. **Catálogo OPDS:** aponte o KOReader para a URL `/opds` (ou escaneie o QR Code) — ou use diretamente a URL de **OPDS Dinâmico** (`/opds/preset/koreader`) para baixar capítulos já otimizados em tempo real sem converter manualmente no PC.
 3. **Perfil pronto de mangá:** clique em **Baixar Perfil Mangá (.lua)** (`/api/koreader/profile.lua`) para aplicar modo RTL, zoom e crop ideais.
-4. **Sincronização de progresso:** no KOReader, acesse **Ferramentas → Sincronização de progresso → Servidor personalizado** e cole a URL `/kosync` exibida no KomaHub.
+4. **Foco em Balões (`komabubbles.koplugin`):** na mesma aba, clique em **Baixar Plugin (.zip)** ou **Instalar no Kindle (USB)** para instalar `koreader-plugin/komabubbles.koplugin/` em `koreader/plugins/`, escaneie seus `.cbz` (ou marque o checkbox de balões ao exportar) e ative no menu superior do KOReader (**KomaBubbles → Ativar Foco em Balões**).
+5. **Sincronização de progresso:** no KOReader, acesse **Ferramentas → Sincronização de progresso → Servidor personalizado** e cole a URL `/kosync` exibida no KomaHub.
 
 ---
 
@@ -220,15 +242,19 @@ koma-hub/
 │   │   ├── routes_convert.py         # Presets, preview E-Ink, fila de conversão, USB targets
 │   │   ├── routes_opds.py            # Servidor OPDS 1.2, OPDS-PSE 1.1, OPDS dinâmico & cliente
 │   │   ├── routes_plugins.py         # SDK plugins, repos index.json, monitor & scheduler global
+│   │   ├── routes_bubbles.py         # API KomaBubbles (status GPU, scan, revisão visual, plugin KOReader)
 │   │   └── routes_kosync.py          # Progresso Web + servidor nativo KOReader kosync
 │   ├── services/
 │   │   ├── imaging.py                # Motor E-Ink Pro (Smart Color, 4-bit, Anti-Moiré, Webtoon)
 │   │   ├── panels.py                 # Detecção recursiva X-Y Cut (Guided Panel View)
-│   │   ├── converter.py              # Exportador CBZ, KEPUB, EPUB 3, PDF & Auto-Split
+│   │   ├── cbz_loader.py             # Leitor CBZ com paridade MuPDF/KOReader (21 extensões incl. WebP)
+│   │   ├── bubbles_core.py           # Schema v1, ordenação hierárquica RTL/LTR e projeção de geometria
+│   │   ├── bubbles.py                # Detector plugável RT-DETR-v2 + YOLOv12x (GPU_LOCK + streaming)
+│   │   ├── converter.py              # Exportador CBZ (+KomaBubbles.json), KEPUB, EPUB 3, PDF & Auto-Split
 │   │   ├── importer.py               # Importador CBZ/CB7/CBR/ZIP/EPUB/PDF + parser de títulos
 │   │   ├── opds_server.py            # Gerador Atom XML 1.2 + OPDS-PSE 1.1 + cache dinâmico
 │   │   ├── opds_client.py            # Cliente OPDS 1.2 Atom & OPDS 2.0 JSON
-│   │   ├── jobs.py                   # Fila assíncrona unificada (conversões & plugins)
+│   │   ├── jobs.py                   # Fila assíncrona unificada (conversões, scans IA & plugins)
 │   │   ├── auto_watcher.py           # Watch Folder daemon com auto-conversão e auto-cópia
 │   │   ├── global_scheduler.py       # Agendador global de atualizações
 │   │   ├── page_editor.py            # Inspeção, rotação, remoção e reordenação de páginas
@@ -240,10 +266,13 @@ koma-hub/
 │       ├── styles.css                # Layout responsivo e componentes
 │       ├── logo.svg                  # Marca vetorial oficial
 │       ├── index.html                # Interface Web (6 telas + modais + Ctrl+K)
+│       ├── bubbles-editor.js         # Editor Visual Canvas de revisão/ajuste de balões
 │       └── app.js                    # Controlador SPA vanilla JS
+├── koreader-plugin/
+│   └── komabubbles.koplugin/         # Plugin autônomo LuaJIT para KOReader (pop-up + toggles + E-Ink)
 ├── plugins/                          # Conectores drop-in locais & templates do SDK
 ├── docs/                             # Logo SVG e screenshots oficiais da interface
-└── tests/                            # 24 testes automatizados de ponta a ponta (pytest)
+└── tests/                            # 81 testes automatizados de ponta a ponta (pytest)
 ```
 
 </details>
@@ -252,7 +281,9 @@ koma-hub/
 
 ## 🧪 Testes automatizados
 
-O projeto conta com **26 testes automatizados** executados via `pytest` e verificados automaticamente a cada push/PR no **GitHub Actions**, cobrindo:
+O projeto conta com **81 testes automatizados** executados via `pytest` e verificados automaticamente a cada push/PR no **GitHub Actions**, cobrindo:
+
+- **KomaBubbles:** `cbz_loader` (21 extensões incl. `.webp`, ordenação natural MuPDF, BOM, 64 MB cap), ordenação hierárquica RTL/LTR + spreads, projeção de geometria sob crop/rotação/split, export multi-parte + OPDS cache `.stamp.json`, Path Guard (UNC/symlinks/LAN), locks por caminho, API REST, CLI e contratos do plugin `komabubbles.koplugin`
 
 - Motor de imagem **E-Ink Pro** (crop branco/preto, 4-bit Carta, Smart Color, Auto-Levels, Anti-Moiré, Webtoon slicer, Guided Panel View RTL)
 - Exportação **CBZ**, **KEPUB**, **EPUB 3**, **PDF**, **Auto-Split** e importação de **`.cb7`**, **`.cbr`**, **`.pdf`** e **`.epub`**

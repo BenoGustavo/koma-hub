@@ -1,3 +1,3 @@
-"""KomaHub v1.2: Self-hosted open-source manga & comic hub with Ink & Studio Design System, Tankōbon Volume Builder with Volume Covers, E-Ink Pro Studio, Web Reader Pro, OPDS-PSE & KOReader Sync, and decoupled Plugin SDK."""
+"""KomaHub v1.3: Self-hosted open-source manga & comic hub with Ink & Studio Design System, KomaBubbles AI Speech-Bubble Focus (PC GPU + KOReader plugin), Tankōbon Volume Builder with Volume Covers, E-Ink Pro Studio, Web Reader Pro, OPDS-PSE & KOReader Sync, and decoupled Plugin SDK."""
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"

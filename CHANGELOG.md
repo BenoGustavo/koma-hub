@@ -2,6 +2,20 @@
 
 Todas as mudanças notáveis deste projeto são documentadas neste arquivo seguindo [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Versionamento Semântico](https://semver.org/).
 
+## [1.3.0] — 2026-12-26
+
+### Adicionado
+- **KomaBubbles — Foco Sequencial em Balões de Fala (IA no PC + Plugin KOReader):**
+  - **Detector de Balões e Quadros com IA (extra opcional `.[bubbles]`):** combina `ogkalu/comic-text-and-bubble-detector` (RT-DETR-v2) + `mosesb/best-comic-panel-detection` (YOLOv12x) com fallback clássico de quadros, serialização segura de GPU (`GPU_LOCK` + FP16), detecção automática de CUDA/VRAM e alerta para instalações PyTorch CPU-only em PCs com GPU NVIDIA — mantendo o KomaHub base 100% leve sem PyTorch obrigatório.
+  - **Ordenação Hierárquica RTL/LTR + Páginas Duplas:** ordena quadros e balões em ordem de leitura de mangá (direita → esquerda, topo → base) com suporte nativo a spreads horizontais (`w/h >= 1.25`) e paridade 1:1 de paginação `.cbz` com o MuPDF do KOReader (21 extensões incluindo `.webp` via `cbz_loader.py`).
+  - **Editor Visual de Revisão e Ajuste Manual no Navegador:** modal Canvas interativo para capítulos da biblioteca, exports `.cbz` e arquivos locais/Kindle — com arraste/redimensionamento de caixas, adição manual (`Shift + arrastar`), exclusão (`Del`), reordenação drag-and-drop e RTL automático, filtro **"Só páginas suspeitas"** (baixa confiança), re-detecção por página e prévia ao vivo do pop-up ampliado.
+  - **Entrega Dupla (`KomaBubbles.json` embutido + sidecar `.bubbles.json`):** embute mapas de balões diretamente nos `.cbz` exportados (com preservação matemática de edições manuais sob `auto_crop`, capas de volume, páginas em branco e `max_size_mb` multi-parte) e no OPDS/OPDS Dinâmico (sem rodar IA síncrona durante HTTP GET), além de escanear pastas/volumes já existentes no Kindle via sidecar sem regravar arquivos multi-GB.
+  - **Plugin Autônomo KOReader (`koreader-plugin/komabubbles.koplugin/`):** cartão pop-up flutuante em alta nitidez via MuPDF nativo posicionado no lado oposto ao balão ativo (retrato respeitando faixas de menu de 13% e faixa lateral livre em paisagem), borda de destaque de alto contraste, **dois toggles independentes** (Foco em Balões + Números `1, 2, 3...` desligados por padrão), registro no Gerenciador de Gestos, proteção das 6 chaves de zoom/scroll/reflow em `metadata.cbz.lua` e atualização E-Ink `"ui"` sem flash preto mesmo com `full_refresh_count = 1`.
+  - **CLI & Instalação 1-Clique:** novos subcomandos `komahub bubbles {status|download-models|scan|install-plugin}` e distribuição via aba **KOReader & Sync** (`/api/koreader/komabubbles.zip` e instalação direta em USB).
+
+### Melhorado
+- **Segurança & Concorrência Local:** Path Guard bloqueando caminhos UNC (incluindo barras mistas `\/` e `/\`), fuga por symlinks e criação de destinos `/api/targets` fora de loopback; locks por caminho com contagem de referência (`path_lock`) evitando `PermissionError` no Windows; sincronia automática de `bubbles.json` no Editor de Páginas (`page_editor.py`) e round-trip na importação de `.cbz` (`importer.py`).
+
 ## [1.2.0] — 2026-12-05
 
 ### Adicionado

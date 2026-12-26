@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "komahub"
-version = "1.2.0"
-description = "Self-hosted open-source manga & comic library, E-Ink Pro multi-format studio, OPDS-PSE & KOReader Sync hub, Guided Panel View, and decoupled plugin platform."
+version = "1.3.0"
+description = "Self-hosted open-source manga & comic library, E-Ink Pro multi-format studio, KomaBubbles AI speech-bubble focus for KOReader, OPDS-PSE & kosync hub, Guided Panel View, and decoupled plugin platform."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
