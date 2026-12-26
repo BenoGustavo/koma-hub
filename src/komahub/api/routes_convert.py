@@ -19,6 +19,7 @@ from komahub.models import (
     JobOut,
     PreviewPageRequest,
 )
+from komahub.services.bubbles_core import sidecar_path_for_cbz
 from komahub.services.converter import convert_and_export
 from komahub.services.imaging import (
     PRESETS,
@@ -190,7 +191,9 @@ def delete_export(request: Request, export_id: int):
     exp = db.delete_export(export_id)
     if not exp:
         raise HTTPException(status_code=404, detail="Exportação não encontrada.")
-    Path(exp["file_path"]).unlink(missing_ok=True)
+    exp_path = Path(exp["file_path"])
+    exp_path.unlink(missing_ok=True)
+    sidecar_path_for_cbz(exp_path).unlink(missing_ok=True)
     return {"deleted": True, "export_id": export_id}
 
 

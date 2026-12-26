@@ -116,6 +116,9 @@ class AutoWatchService:
                         chapter_ids=[int(x) for x in cids],
                         output_format=cfg.output_format,
                         preset_id=cfg.preset_id,
+                        generate_bubbles=cfg.generate_bubbles,
+                        bubble_confidence=cfg.bubble_confidence,
+                        include_free_text=cfg.include_free_text,
                     )
                     if sync_convert:
                         exp = convert_and_export(self.settings, self.db, conv_req)

@@ -13,7 +13,21 @@ import httpx
 from komahub.config import Settings
 from komahub.connectors.registry import ConnectorRegistry
 from komahub.db import Database
-from komahub.models import BatchVolumeRequest, ConnectorImportRequest, ConvertRequest, JobOut
+from komahub.models import (
+    BatchVolumeRequest,
+    BubbleScanRequest,
+    ConnectorImportRequest,
+    ConvertRequest,
+    JobOut,
+)
+from komahub.services.bubbles import (
+    BubbleDetectorBackend,
+    ScanCancelledError,
+    download_bubble_models,
+    get_default_backend,
+    scan_cbz_path,
+    scan_chapter_bubbles,
+)
 from komahub.services.converter import convert_and_export
 from komahub.services.imaging import make_cover_thumbnail
 from komahub.services.importer import import_archive_file, import_image_bytes_as_chapter
@@ -239,6 +253,9 @@ class JobManager:
                         max_height=req.max_height,
                         max_size_mb=req.max_size_mb,
                         include_comic_info=req.include_comic_info,
+                        generate_bubbles=req.generate_bubbles,
+                        bubble_confidence=req.bubble_confidence,
+                        include_free_text=req.include_free_text,
                     )
 
                     def on_progress(done: int, total: int, msg: str, _v=v_idx, _base=pages_done_before) -> None:
@@ -423,6 +440,160 @@ class JobManager:
                 self._update_job(job.id, status="cancelled", message="Importação cancelada pelo usuário.")
             except Exception as exc:
                 self._update_job(job.id, status="failed", error=str(exc), message=f"Falha na importação: {exc}")
+
+        self._executor.submit(runner)
+        return job
+
+    def submit_bubble_model_download(self) -> JobOut:
+        """Enqueue local download of RT-DETR-v2 bubble and YOLO panel detector weights."""
+        job, cancel_ev = self._create_job(
+            "bubble_model_download",
+            "Baixar modelos de detecção de balões",
+            total_steps=2,
+        )
+
+        def runner() -> None:
+            if cancel_ev.is_set():
+                return
+            self._update_job(job.id, status="running", message="Iniciando download dos modelos...")
+            try:
+                def on_progress(done: int, total: int, msg: str) -> None:
+                    if cancel_ev.is_set():
+                        raise JobCancelledError()
+                    pct = round((done / max(1, total)) * 100.0, 1)
+                    self._update_job(job.id, current_step=done, total_steps=total, progress=pct, message=msg)
+
+                download_bubble_models(self.settings, progress_cb=on_progress)
+                self._update_job(
+                    job.id,
+                    status="completed",
+                    current_step=2,
+                    total_steps=2,
+                    progress=100.0,
+                    message="Modelos de detecção prontos.",
+                )
+            except JobCancelledError:
+                self._update_job(job.id, status="cancelled", message="Cancelado pelo usuário.")
+            except Exception as exc:
+                self._update_job(job.id, status="failed", error=str(exc), message=f"Falha: {exc}")
+
+        self._executor.submit(runner)
+        return job
+
+    def submit_bubble_scan_chapter(
+        self,
+        chapter_id: int,
+        req: BubbleScanRequest,
+        backend: BubbleDetectorBackend | None = None,
+    ) -> JobOut:
+        """Enqueue bubble detection for one library chapter."""
+        chapter = self.db.get_chapter(chapter_id)
+        if not chapter:
+            raise ValueError(f"Capítulo {chapter_id} não encontrado.")
+        scan_mode = req.scan_mode or "rescan_unedited"
+        total_pages = max(1, int(chapter.get("page_count") or 1))
+        job, cancel_ev = self._create_job(
+            "bubble_scan",
+            f"Detectar balões - Cap. {chapter['number']}",
+            total_steps=total_pages,
+        )
+
+        def runner() -> None:
+            if cancel_ev.is_set():
+                return
+            self._update_job(job.id, status="running", message="Iniciando detecção de balões...")
+            try:
+                def on_progress(done: int, total: int, msg: str) -> None:
+                    if cancel_ev.is_set():
+                        raise JobCancelledError()
+                    pct = round((done / max(1, total)) * 96.0, 1)
+                    self._update_job(job.id, current_step=done, total_steps=total, progress=pct, message=msg)
+
+                active_backend = backend if backend is not None else get_default_backend(self.settings)
+                res = scan_chapter_bubbles(
+                    Path(chapter["folder_path"]),
+                    backend=active_backend,
+                    direction=req.direction,
+                    conf_threshold=req.confidence,
+                    include_free_text=req.include_free_text,
+                    scan_mode=scan_mode,
+                    progress_cb=on_progress,
+                    cancel_cb=cancel_ev.is_set,
+                )
+                msg = (
+                    "Mapa existente preservado (pulado)."
+                    if res["skipped"]
+                    else f"Concluído: {res['scanned_pages']}/{res['source_pages']} página(s) analisadas."
+                )
+                self._update_job(
+                    job.id,
+                    status="completed",
+                    current_step=total_pages,
+                    total_steps=total_pages,
+                    progress=100.0,
+                    message=msg,
+                )
+            except (JobCancelledError, ScanCancelledError):
+                self._update_job(job.id, status="cancelled", message="Cancelado pelo usuário.")
+            except Exception as exc:
+                self._update_job(job.id, status="failed", error=str(exc), message=f"Falha: {exc}")
+
+        self._executor.submit(runner)
+        return job
+
+    def submit_bubble_scan_cbz(
+        self,
+        target_path: Path,
+        req: BubbleScanRequest,
+        backend: BubbleDetectorBackend | None = None,
+    ) -> JobOut:
+        """Enqueue bubble detection for a CBZ file or directory of CBZ files."""
+        target = Path(target_path)
+        if not target.exists():
+            raise ValueError(f"Caminho não encontrado: {target}")
+        job, cancel_ev = self._create_job(
+            "bubble_scan",
+            f"Detectar balões - {target.name}",
+            total_steps=100,
+        )
+
+        def runner() -> None:
+            if cancel_ev.is_set():
+                return
+            self._update_job(job.id, status="running", message="Iniciando varredura CBZ...")
+            try:
+                def on_progress(done: int, total: int, msg: str) -> None:
+                    if cancel_ev.is_set():
+                        raise JobCancelledError()
+                    pct = round((done / max(1, total)) * 96.0, 1)
+                    self._update_job(job.id, current_step=done, total_steps=total, progress=pct, message=msg)
+
+                active_backend = backend if backend is not None else get_default_backend(self.settings)
+                res = scan_cbz_path(
+                    target,
+                    backend=active_backend,
+                    direction=req.direction,
+                    conf_threshold=req.confidence,
+                    include_free_text=req.include_free_text,
+                    scan_mode=req.scan_mode,
+                    progress_cb=on_progress,
+                    cancel_cb=cancel_ev.is_set,
+                )
+                self._update_job(
+                    job.id,
+                    status="completed",
+                    current_step=100,
+                    total_steps=100,
+                    progress=100.0,
+                    message=(
+                        f"Concluído: {res['scanned_files']} analisado(s), "
+                        f"{res['skipped_files']} pulado(s)."
+                    ),
+                )
+            except (JobCancelledError, ScanCancelledError):
+                self._update_job(job.id, status="cancelled", message="Cancelado pelo usuário.")
+            except Exception as exc:
+                self._update_job(job.id, status="failed", error=str(exc), message=f"Falha: {exc}")
 
         self._executor.submit(runner)
         return job

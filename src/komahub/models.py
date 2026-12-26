@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -230,6 +230,9 @@ class ConvertRequest(BaseModel):
     max_height: int | None = Field(default=None, ge=200, le=8000)
     max_size_mb: float | None = Field(default=None, gt=0.001, le=2000.0)
     include_comic_info: bool = True
+    generate_bubbles: bool | None = None
+    bubble_confidence: float | None = Field(default=None, ge=0.05, le=0.95)
+    include_free_text: bool | None = None
 
 
 class PreviewPageRequest(BaseModel):
@@ -283,6 +286,9 @@ class BatchVolumeRequest(BaseModel):
     max_height: int | None = Field(default=None, ge=200, le=8000)
     max_size_mb: float | None = Field(default=None, gt=0.001, le=2000.0)
     include_comic_info: bool = True
+    generate_bubbles: bool | None = None
+    bubble_confidence: float | None = Field(default=None, ge=0.05, le=0.95)
+    include_free_text: bool | None = None
 
 
 class JobOut(BaseModel):
@@ -549,6 +555,9 @@ class WatchAutomationConfig(BaseModel):
     preset_id: str = "koreader"
     output_format: OutputFormat = OutputFormat.CBZ
     auto_copy_target_id: int | None = None
+    generate_bubbles: bool | None = None
+    bubble_confidence: float | None = Field(default=None, ge=0.05, le=0.95)
+    include_free_text: bool | None = None
 
 
 class WatchAutomationStatusOut(BaseModel):
@@ -686,6 +695,9 @@ class UserPreferences(BaseModel):
     converter_default_max_mb: float | None = Field(default=None, gt=0.0, le=2000.0)
     default_language: str = "pt-BR"
     server_display_name: str = Field(default="KomaHub", min_length=1, max_length=60)
+    generate_bubbles_on_export: bool = False
+    bubble_default_confidence: float = Field(default=0.35, ge=0.05, le=0.95)
+    bubble_include_free_text: bool = False
 
 
 class UserPreferencesUpdate(BaseModel):
@@ -705,6 +717,9 @@ class UserPreferencesUpdate(BaseModel):
     clear_converter_max_mb: bool = False
     default_language: str | None = None
     server_display_name: str | None = Field(default=None, min_length=1, max_length=60)
+    generate_bubbles_on_export: bool | None = None
+    bubble_default_confidence: float | None = Field(default=None, ge=0.05, le=0.95)
+    bubble_include_free_text: bool | None = None
 
 
 class PluginErrorOut(BaseModel):
@@ -796,6 +811,9 @@ class VolumeExportRequest(BaseModel):
     output_format: OutputFormat = OutputFormat.CBZ
     preset_id: str = DevicePresetId.KOREADER.value
     only_complete: bool = False
+    generate_bubbles: bool | None = None
+    bubble_confidence: float | None = Field(default=None, ge=0.05, le=0.95)
+    include_free_text: bool | None = None
 
 
 class FavoriteToggleRequest(BaseModel):
@@ -827,3 +845,50 @@ class BulkSeriesActionRequest(BaseModel):
     action: str = Field(pattern="^(mark_read|mark_unread|favorite|unfavorite|set_library|add_category|delete)$")
     library_id: int | None = None
     category_id: int | None = None
+
+
+# ---- KomaBubbles Models ----
+
+
+class BubbleBoxModel(BaseModel):
+    x: float
+    y: float
+    w: float
+    h: float
+    kind: str = "manual"
+    conf: float = 1.0
+
+
+class BubblePageUpdate(BaseModel):
+    bubbles: list[BubbleBoxModel]
+    direction: Literal["rtl", "ltr"] | None = None
+    edited: bool = True
+
+
+class BubbleScanRequest(BaseModel):
+    scan_mode: Literal["missing_only", "rescan_unedited", "force"] | None = None
+    direction: Literal["rtl", "ltr"] = "rtl"
+    confidence: float = 0.35
+    include_free_text: bool = False
+    path: str | None = None
+
+
+class BubbleDetectPageRequest(BaseModel):
+    chapter_id: int | None = None
+    path: str | None = None
+    export_id: int | None = None
+    page: int = Field(ge=1)
+    direction: Literal["rtl", "ltr"] = "rtl"
+    confidence: float = 0.35
+    include_free_text: bool = False
+
+
+class BubbleReorderRequest(BaseModel):
+    bubbles: list[BubbleBoxModel]
+    page_w: int = Field(ge=1)
+    page_h: int = Field(ge=1)
+    direction: Literal["rtl", "ltr"] = "rtl"
+
+
+class KoreaderPluginInstallRequest(BaseModel):
+    target_dir: str = Field(min_length=1)

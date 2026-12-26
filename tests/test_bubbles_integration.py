@@ -623,3 +623,559 @@ def test_partial_download_rejected_by_status_and_backend(
     assert seen_sources == [
         (BUBBLE_MODEL_ID, {"cache_dir": str(cfg.models_dir / "hf_cache")})
     ]
+
+
+def _make_textured_bordered_page(
+    path: Path,
+    width: int = 600,
+    height: int = 800,
+    border: int = 100,
+    seed: int = 1,
+) -> Path:
+    import random
+
+    rng = random.Random(seed)
+    img = Image.new("RGB", (width, height), (255, 255, 255))
+    inner_w = width - 2 * border
+    inner_h = height - 2 * border
+    raw = bytes(rng.randrange(10, 220) for _ in range(inner_w * inner_h * 3))
+    patch = Image.frombytes("RGB", (inner_w, inner_h), raw)
+    img.paste(patch, (border, border))
+    img.save(path, format="PNG")
+    return path
+
+
+def test_converter_embeds_reprojected_bubbles_with_cover_blank_and_multipart_split(
+    tmp_path: Path,
+):
+    from komahub.db import Database
+    from komahub.models import ConvertRequest, DevicePresetId, OutputFormat
+    from komahub.services.converter import convert_and_export
+    from komahub.services.importer import import_local_path
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    cfg.ensure_directories()
+    db = Database(cfg.db_path)
+
+    src_dir = tmp_path / "MangaSrc" / "Cap 01"
+    src_dir.mkdir(parents=True)
+    _make_textured_bordered_page(src_dir / "0001.png", width=600, height=800, border=100, seed=11)
+    Image.new("RGB", (600, 800), (255, 255, 255)).save(src_dir / "0002.png", format="PNG")  # blank
+    _make_textured_bordered_page(src_dir / "0003.png", width=600, height=800, border=100, seed=22)
+    _make_textured_bordered_page(src_dir / "0004.png", width=600, height=800, border=100, seed=33)
+
+    imported = import_local_path(cfg, db, str(src_dir.parent), series_title="SplitManga")
+    series = imported["series"]
+    chapter = imported["chapters"][0]
+    chap_folder = Path(chapter["folder_path"])
+
+    cover_path = tmp_path / "vol1_cover.png"
+    _make_textured_bordered_page(cover_path, width=400, height=600, border=0, seed=99)
+    db.set_volume_cover(int(series["id"]), "01", str(cover_path))
+
+    # Manual edited bubble on page 1 inside the content region (border is ~100px => 0.167..0.833 x, 0.125..0.875 y)
+    manual_box = {"x": 0.30, "y": 0.30, "w": 0.20, "h": 0.20, "kind": "manual", "conf": 1.0}
+    save_bubble_map_atomic(
+        chap_folder / "bubbles.json",
+        {
+            "schema_version": 1,
+            "engine": "manual-editor",
+            "direction": "rtl",
+            "source_pages": 4,
+            "manually_edited": True,
+            "updated_at": "2026-12-25T00:00:00+00:00",
+            "pages": {
+                "1": {"bubbles": [manual_box], "edited": True},
+                "3": {
+                    "bubbles": [{"x": 0.40, "y": 0.25, "w": 0.18, "h": 0.15, "kind": "bubble", "conf": 0.9}],
+                    "edited": False,
+                },
+                "4": {
+                    "bubbles": [{"x": 0.25, "y": 0.40, "w": 0.22, "h": 0.18, "kind": "bubble", "conf": 0.85}],
+                    "edited": True,
+                },
+            },
+        },
+    )
+
+    # First measure single-export total size with no split so max_size_mb reliably forces 2 parts
+    unsplit = convert_and_export(
+        cfg,
+        db,
+        ConvertRequest(
+            series_id=int(series["id"]),
+            chapter_ids=[int(chapter["id"])],
+            output_format=OutputFormat.CBZ,
+            preset_id=DevicePresetId.KOREADER.value,
+            volume="01",
+            auto_crop=True,
+            remove_blank_pages=True,
+            generate_bubbles=True,
+        ),
+        bubble_backend=_FakeBackend(),
+    )
+    assert unsplit["page_count"] == 4  # FrontCover + 3 non-blank pages
+    half_mb = (unsplit["file_size"] * 0.62) / (1024 * 1024)
+
+    backend = _FakeBackend()
+    primary = convert_and_export(
+        cfg,
+        db,
+        ConvertRequest(
+            series_id=int(series["id"]),
+            chapter_ids=[int(chapter["id"])],
+            output_format=OutputFormat.CBZ,
+            preset_id=DevicePresetId.KOREADER.value,
+            volume="01",
+            auto_crop=True,
+            remove_blank_pages=True,
+            generate_bubbles=True,
+            max_size_mb=half_mb,
+        ),
+        bubble_backend=backend,
+    )
+    part_ids = primary["part_export_ids"]
+    assert len(part_ids) == 2
+    assert backend.calls == 0  # all non-blank pages already had projectable bubbles
+
+    exp1 = db.get_export(part_ids[0])
+    exp2 = db.get_export(part_ids[1])
+    assert exp1 is not None and exp2 is not None
+
+    import json
+
+    with zipfile.ZipFile(exp1["file_path"], "r") as zf1:
+        assert "KomaBubbles.json" in zf1.namelist()
+        b1 = json.loads(zf1.read("KomaBubbles.json").decode("utf-8"))
+        part1_img_count = sum(1 for n in zf1.namelist() if n.endswith((".webp", ".png", ".jpg")))
+    assert b1["source_pages"] == part1_img_count
+    assert "1" not in b1["pages"] or not b1["pages"]["1"]["bubbles"]
+    assert b1["pages"]["2"]["edited"] is True
+    proj_box = b1["pages"]["2"]["bubbles"][0]
+    assert proj_box["kind"] == "manual"
+    # Auto-crop trims the white border, so normalized box width grows significantly from 0.20
+    assert proj_box["w"] > 0.25
+
+    with zipfile.ZipFile(exp2["file_path"], "r") as zf2:
+        assert "KomaBubbles.json" in zf2.namelist()
+        b2 = json.loads(zf2.read("KomaBubbles.json").decode("utf-8"))
+        part2_img_count = sum(1 for n in zf2.namelist() if n.endswith((".webp", ".png", ".jpg")))
+    assert b2["source_pages"] == part2_img_count
+    assert "1" in b2["pages"]
+    assert len(b2["pages"]["1"]["bubbles"]) == 1
+
+
+def test_converter_inherits_user_preferences_and_forwards_from_volumes_and_watcher(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+    from komahub.models import (
+        BatchVolumeRequest,
+        ConvertRequest,
+        KoreaderPluginInstallRequest,
+        PluginInstallRequest,
+        VolumeExportRequest,
+        WatchAutomationConfig,
+    )
+    from komahub.services import auto_watcher as auto_watcher_mod
+    from komahub.services import converter as converter_mod
+    from komahub.services import jobs as jobs_mod
+    from komahub.services.importer import import_local_path
+
+    assert KoreaderPluginInstallRequest is not PluginInstallRequest
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        db = app.state.db
+        jobs = app.state.jobs
+
+        # Enable bubbles globally via PUT /api/settings
+        r_set = client.put(
+            "/api/settings",
+            json={
+                "generate_bubbles_on_export": True,
+                "bubble_default_confidence": 0.55,
+                "bubble_include_free_text": True,
+            },
+        )
+        assert r_set.status_code == 200
+        assert r_set.json()["generate_bubbles_on_export"] is True
+        assert r_set.json()["bubble_default_confidence"] == pytest.approx(0.55)
+        assert r_set.json()["bubble_include_free_text"] is True
+
+        src_dir = tmp_path / "PrefManga" / "Cap 01"
+        src_dir.mkdir(parents=True)
+        _make_chapter_folder(src_dir, 2)
+        imported = import_local_path(cfg, db, str(src_dir.parent), series_title="PrefManga")
+        sid = int(imported["series"]["id"])
+        cid = int(imported["chapters"][0]["id"])
+        db.update_chapter(cid, volume="01")
+
+        backend = _FakeBackend(
+            boxes=[
+                {"x": 0.5, "y": 0.1, "w": 0.2, "h": 0.2, "kind": "bubble", "conf": 0.45},  # filtered by inherited 0.55
+                {"x": 0.2, "y": 0.2, "w": 0.2, "h": 0.2, "kind": "text_free", "conf": 0.80},  # kept by inherited include_free_text=True
+            ]
+        )
+        exp = converter_mod.convert_and_export(
+            cfg,
+            db,
+            ConvertRequest(series_id=sid, chapter_ids=[cid], auto_crop=False),
+            bubble_backend=backend,
+        )
+        assert backend.calls == 2
+        with zipfile.ZipFile(exp["file_path"], "r") as zf:
+            assert "KomaBubbles.json" in zf.namelist()
+            bmap = json.loads(zf.read("KomaBubbles.json").decode("utf-8"))
+        assert len(bmap["pages"]["1"]["bubbles"]) == 1
+        assert bmap["pages"]["1"]["bubbles"][0]["kind"] == "text_free"
+
+        # DB helper update_export_file_meta
+        updated_exp = db.update_export_file_meta(int(exp["id"]), 12345, "abc123hash")
+        assert updated_exp is not None
+        assert updated_exp["file_size"] == 12345
+        assert updated_exp["kosync_hash"] == "abc123hash"
+        assert db.update_export_file_meta(999999, 1, "x") is None
+
+        # Verify forwarding from volumes routes, batch volumes, and auto_watcher
+        captured: list[ConvertRequest] = []
+        orig_submit = jobs.submit_convert
+
+        def spy_submit(req: ConvertRequest):
+            captured.append(req)
+            return jobs._create_job("convert", "spy")[0]
+
+        monkeypatch.setattr(jobs, "submit_convert", spy_submit)
+        r_single = client.post(
+            f"/api/series/{sid}/volumes/01/export",
+            json={"generate_bubbles": True, "bubble_confidence": 0.62, "include_free_text": True},
+        )
+        assert r_single.status_code == 202
+        r_all = client.post(
+            f"/api/series/{sid}/volumes/export-all",
+            json={"generate_bubbles": False, "bubble_confidence": 0.42, "include_free_text": False},
+        )
+        assert r_all.status_code == 202
+        assert (captured[0].generate_bubbles, captured[0].bubble_confidence, captured[0].include_free_text) == (
+            True,
+            0.62,
+            True,
+        )
+        assert (captured[1].generate_bubbles, captured[1].bubble_confidence, captured[1].include_free_text) == (
+            False,
+            0.42,
+            False,
+        )
+        monkeypatch.setattr(jobs, "submit_convert", orig_submit)
+
+        batch_captured: list[ConvertRequest] = []
+
+        def fake_convert(settings_, db_, req_, progress_cb=None):
+            batch_captured.append(req_)
+            return {"id": 1, "part_export_ids": [1]}
+
+        monkeypatch.setattr(jobs_mod, "convert_and_export", fake_convert)
+        b_job = jobs.submit_batch_volumes(
+            BatchVolumeRequest(
+                series_id=sid,
+                chapters_per_volume=1,
+                generate_bubbles=True,
+                bubble_confidence=0.71,
+                include_free_text=True,
+            )
+        )
+        for _ in range(100):
+            cur = jobs.get_job(b_job.id)
+            if cur and cur.status in ("completed", "failed", "cancelled"):
+                break
+            time.sleep(0.02)
+        assert len(batch_captured) == 1
+        assert (
+            batch_captured[0].generate_bubbles,
+            batch_captured[0].bubble_confidence,
+            batch_captured[0].include_free_text,
+        ) == (True, 0.71, True)
+
+        watcher_captured: list[ConvertRequest] = []
+        watch_dir = tmp_path / "watch_in"
+        watch_dir.mkdir()
+        _make_cbz(watch_dir / "AutoBook - Cap 01.cbz", n_pages=1)
+        monkeypatch.setattr(
+            auto_watcher_mod,
+            "convert_and_export",
+            lambda settings_, db_, req_: (watcher_captured.append(req_), {"id": 1, "part_export_ids": [1]})[1],
+        )
+        aw = auto_watcher_mod.AutoWatchService(cfg, db, jobs)
+        aw.save_config(
+            WatchAutomationConfig(
+                enabled=False,
+                folder_path=str(watch_dir),
+                auto_convert=True,
+                generate_bubbles=True,
+                bubble_confidence=0.48,
+                include_free_text=True,
+            )
+        )
+        aw.run_once(sync_convert=True)
+        assert len(watcher_captured) == 1
+        assert (
+            watcher_captured[0].generate_bubbles,
+            watcher_captured[0].bubble_confidence,
+            watcher_captured[0].include_free_text,
+        ) == (True, 0.48, True)
+
+
+def test_opds_embeds_existing_bubbles_and_invalidates_on_edit_and_delete(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+    from komahub.services import bubbles as bubbles_mod
+    from komahub.services.importer import import_local_path
+
+    def forbid_ai(*args, **kwargs):
+        raise AssertionError("OPDS must never invoke AI detection during HTTP GET")
+
+    monkeypatch.setattr(bubbles_mod, "get_default_backend", forbid_ai)
+    monkeypatch.setattr(bubbles_mod, "detect_page_bubbles", forbid_ai)
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        db = app.state.db
+        src_dir = tmp_path / "OpdsManga" / "Cap 01"
+        src_dir.mkdir(parents=True)
+        _make_textured_bordered_page(src_dir / "0001.png", width=600, height=800, border=100, seed=7)
+        _make_textured_bordered_page(src_dir / "0002.png", width=600, height=800, border=100, seed=8)
+        imported = import_local_path(cfg, db, str(src_dir.parent), series_title="OpdsManga")
+        chapter = imported["chapters"][0]
+        cid = int(chapter["id"])
+        bpath = Path(chapter["folder_path"]) / "bubbles.json"
+
+        save_bubble_map_atomic(
+            bpath,
+            {
+                "schema_version": 1,
+                "engine": "manual-editor",
+                "direction": "rtl",
+                "source_pages": 2,
+                "manually_edited": True,
+                "updated_at": "2026-12-25T00:00:00+00:00",
+                "pages": {
+                    "1": {
+                        "bubbles": [{"x": 0.30, "y": 0.30, "w": 0.20, "h": 0.20, "kind": "manual", "conf": 1.0}],
+                        "edited": True,
+                    }
+                },
+            },
+        )
+
+        # Raw OPDS chapter download includes KomaBubbles.json
+        r_raw = client.get(f"/opds/download/chapter/{cid}")
+        assert r_raw.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(r_raw.content), "r") as zf:
+            assert "KomaBubbles.json" in zf.namelist()
+            raw_b = json.loads(zf.read("KomaBubbles.json").decode("utf-8"))
+        assert raw_b["pages"]["1"]["bubbles"][0]["x"] == pytest.approx(0.30)
+
+        # Preset OPDS chapter download embeds reprojected KomaBubbles.json + creates .stamp.json
+        r_pre1 = client.get(f"/opds/preset/koreader/download/chapter/{cid}")
+        assert r_pre1.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(r_pre1.content), "r") as zf:
+            assert "KomaBubbles.json" in zf.namelist()
+            pre1_b = json.loads(zf.read("KomaBubbles.json").decode("utf-8"))
+        assert pre1_b["pages"]["1"]["edited"] is True
+        assert pre1_b["pages"]["1"]["bubbles"][0]["w"] > 0.25
+
+        stamp_path = cfg.opds_cache_dir / "koreader" / f"ch_{cid}.cbz.stamp.json"
+        assert stamp_path.is_file()
+        stamp_data = json.loads(stamp_path.read_text(encoding="utf-8"))
+        assert set(stamp_data.keys()) >= {
+            "preset_hash",
+            "image_count",
+            "max_img_mtime_ns",
+            "bubbles_exists",
+            "bubbles_mtime_ns",
+            "bubbles_size",
+        }
+
+        # Edit bubbles.json (even rapidly within the same filesystem tick) -> cache invalidated
+        save_bubble_map_atomic(
+            bpath,
+            {
+                "schema_version": 1,
+                "engine": "manual-editor",
+                "direction": "rtl",
+                "source_pages": 2,
+                "manually_edited": True,
+                "updated_at": "2026-12-25T00:00:01+00:00",
+                "pages": {
+                    "1": {
+                        "bubbles": [
+                            {"x": 0.40, "y": 0.40, "w": 0.20, "h": 0.20, "kind": "manual", "conf": 1.0},
+                            {"x": 0.60, "y": 0.60, "w": 0.10, "h": 0.10, "kind": "manual", "conf": 1.0},
+                        ],
+                        "edited": True,
+                    }
+                },
+            },
+        )
+        r_pre2 = client.get(f"/opds/preset/koreader/download/chapter/{cid}")
+        assert r_pre2.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(r_pre2.content), "r") as zf:
+            pre2_b = json.loads(zf.read("KomaBubbles.json").decode("utf-8"))
+        assert len(pre2_b["pages"]["1"]["bubbles"]) == 2
+
+        # Delete bubbles.json -> cache invalidated and KomaBubbles.json removed
+        bpath.unlink()
+        r_pre3 = client.get(f"/opds/preset/koreader/download/chapter/{cid}")
+        assert r_pre3.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(r_pre3.content), "r") as zf:
+            assert "KomaBubbles.json" not in zf.namelist()
+
+
+def test_usb_copy_copies_sidecar_and_delete_export_cleans_sidecar(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+    from komahub.models import ConvertRequest, OutputFormat
+    from komahub.services.converter import convert_and_export
+    from komahub.services.importer import import_local_path
+    from komahub.services.watcher import copy_exports_to_destination
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        db = app.state.db
+        src_dir = tmp_path / "UsbManga" / "Cap 01"
+        src_dir.mkdir(parents=True)
+        _make_chapter_folder(src_dir, 2)
+        imported = import_local_path(cfg, db, str(src_dir.parent), series_title="UsbManga")
+        exp = convert_and_export(
+            cfg,
+            db,
+            ConvertRequest(
+                series_id=int(imported["series"]["id"]),
+                chapter_ids=[int(imported["chapters"][0]["id"])],
+                output_format=OutputFormat.CBZ,
+            ),
+        )
+        cbz_path = Path(exp["file_path"])
+        sidecar = sidecar_path_for_cbz(cbz_path)
+        save_bubble_map_atomic(
+            sidecar,
+            {
+                "schema_version": 1,
+                "engine": "mock",
+                "direction": "rtl",
+                "source_pages": 2,
+                "manually_edited": False,
+                "updated_at": "2026-12-25T00:00:00+00:00",
+                "pages": {},
+            },
+        )
+
+        usb_dest = tmp_path / "koreader_usb"
+        res = copy_exports_to_destination(db, [int(exp["id"])], usb_dest)
+        copied_cbz = Path(res["files"][0]["destination"])
+        copied_sidecar = sidecar_path_for_cbz(copied_cbz)
+        assert copied_cbz.is_file()
+        assert copied_sidecar.is_file()
+        assert copied_sidecar.read_bytes() == sidecar.read_bytes()
+
+        r_del = client.delete(f"/api/exports/{exp['id']}")
+        assert r_del.status_code == 200
+        assert not cbz_path.exists()
+        assert not sidecar.exists()
+
+
+def test_job_manager_cancel_bubble_scan_sets_status_cancelled(tmp_path: Path):
+    from komahub.db import Database
+    from komahub.models import BubbleScanRequest
+    from komahub.services.jobs import JobManager
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    cfg.ensure_directories()
+    db = Database(cfg.db_path)
+    jobs = JobManager(cfg, db, max_workers=1)
+
+    cbz_path = tmp_path / "slow.cbz"
+    _make_cbz(cbz_path, n_pages=6)
+
+    started = threading.Event()
+
+    class _SlowBackend:
+        engine_name = "slow-mock"
+
+        def detect(self, image: Image.Image):
+            started.set()
+            time.sleep(0.08)
+            return ([{"x": 0.2, "y": 0.2, "w": 0.2, "h": 0.2, "kind": "bubble", "conf": 0.9}], [])
+
+    job = jobs.submit_bubble_scan_cbz(
+        cbz_path,
+        BubbleScanRequest(scan_mode="force"),
+        backend=_SlowBackend(),
+    )
+    assert started.wait(timeout=2.0)
+    cancelled = jobs.cancel_job(job.id)
+    assert cancelled is not None
+    assert cancelled.status == "cancelled"
+
+    jobs._executor.shutdown(wait=True)
+    final_job = jobs.get_job(job.id)
+    assert final_job is not None
+    assert final_job.status == "cancelled"
+    assert not sidecar_path_for_cbz(cbz_path).exists()
+    assert not (tmp_path / "slow.bubbles.json.tmp").exists()
+
+
+def test_job_manager_bubble_model_download_and_chapter_scan_jobs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from komahub.db import Database
+    from komahub.models import BubbleScanRequest
+    from komahub.services.importer import import_local_path
+    from komahub.services.jobs import JobManager
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    cfg.ensure_directories()
+    db = Database(cfg.db_path)
+    jobs = JobManager(cfg, db, max_workers=1)
+
+    fake_hf = types.ModuleType("huggingface_hub")
+    fake_hf.snapshot_download = lambda **kwargs: kwargs["local_dir"]
+    fake_hf.hf_hub_download = lambda **kwargs: str(Path(kwargs["local_dir"]) / kwargs["filename"])
+    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
+
+    dl_job = jobs.submit_bubble_model_download()
+
+    src_dir = tmp_path / "JobCh" / "Cap 01"
+    src_dir.mkdir(parents=True)
+    _make_chapter_folder(src_dir, 2)
+    imported = import_local_path(cfg, db, str(src_dir.parent), series_title="JobCh")
+    chap = imported["chapters"][0]
+    scan_job = jobs.submit_bubble_scan_chapter(
+        int(chap["id"]),
+        BubbleScanRequest(scan_mode="force"),
+        backend=_FakeBackend(),
+    )
+
+    jobs._executor.shutdown(wait=True)
+    final_dl = jobs.get_job(dl_job.id)
+    final_scan = jobs.get_job(scan_job.id)
+    assert final_dl is not None and final_dl.status == "completed"
+    assert final_scan is not None and final_scan.status == "completed"
+    assert (Path(chap["folder_path"]) / "bubbles.json").is_file()
+

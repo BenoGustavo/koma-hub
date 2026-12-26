@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import re
 import uuid
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 from xml.etree import ElementTree as ET
 
 from PIL import Image
@@ -21,13 +22,25 @@ from komahub.models import (
     OutputFormat,
     ReadingDirection,
     SpreadMode,
+    UserPreferences,
+)
+from komahub.services.bubbles_core import (
+    EMBEDDED_FILENAME,
+    ENGINE_NAME,
+    load_bubble_map,
+    make_empty_bubble_map,
+    transform_bubbles_for_page,
 )
 from komahub.services.imaging import (
     encode_image,
     get_preset,
     list_sorted_images,
     process_page_image,
+    process_page_image_with_meta,
 )
+
+if TYPE_CHECKING:
+    from komahub.services.bubbles import BubbleDetectorBackend
 
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._ -]+")
 
@@ -70,6 +83,7 @@ class ProcessedPage:
     is_chapter_start: bool
     pil_image: Image.Image | None = None
     est_bytes: int = 0
+    bubbles_page: dict[str, Any] | None = None
 
 
 def build_comic_info_xml(
@@ -129,16 +143,39 @@ def build_comic_info_xml(
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
+def build_bubbles_json_bytes(
+    pages: list[ProcessedPage],
+    direction: str,
+    engine: str = ENGINE_NAME,
+) -> bytes:
+    """Serialize per-part 1-indexed KomaBubbles.json payload from processed pages."""
+    bmap = make_empty_bubble_map(
+        source_pages=len(pages),
+        direction=direction,
+        engine=engine,
+    )
+    pages_dict: dict[str, dict[str, Any]] = {}
+    for local_idx, p in enumerate(pages, start=1):
+        if p.bubbles_page is not None:
+            pages_dict[str(local_idx)] = p.bubbles_page
+    bmap["pages"] = pages_dict
+    bmap["manually_edited"] = any(bool(v.get("edited")) for v in pages_dict.values())
+    return json.dumps(bmap, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
 def _write_cbz(
     out_path: Path,
     pages: list[ProcessedPage],
     comic_info_xml: bytes | None,
+    bubbles_json: bytes | None = None,
 ) -> None:
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_STORED) as zf:
         for idx, p in enumerate(pages):
             zf.writestr(f"{idx + 1:04d}.{p.ext}", p.data)
         if comic_info_xml:
             zf.writestr("ComicInfo.xml", comic_info_xml)
+        if bubbles_json is not None:
+            zf.writestr(EMBEDDED_FILENAME, bubbles_json)
 
 
 def _write_images_zip(
@@ -406,6 +443,7 @@ def convert_and_export(
     db: Database,
     req: ConvertRequest,
     progress_cb: ProgressCallback | None = None,
+    bubble_backend: BubbleDetectorBackend | None = None,
 ) -> dict[str, Any]:
     """Process selected chapters (single or merged Volume) and generate 1 (or N auto-split) export files."""
     series = db.get_series(req.series_id)
@@ -445,6 +483,25 @@ def convert_and_export(
     max_width = preset.target_width if req.max_width is None else req.max_width
     max_height = preset.target_height if req.max_height is None else req.max_height
     max_size_mb = preset.max_size_mb if req.max_size_mb is None else req.max_size_mb
+
+    raw_prefs = db.get_kv("user_preferences")
+    prefs = UserPreferences()
+    if isinstance(raw_prefs, dict):
+        try:
+            prefs = UserPreferences(**raw_prefs)
+        except Exception:
+            pass
+    effective_generate_bubbles = (
+        req.generate_bubbles if req.generate_bubbles is not None else prefs.generate_bubbles_on_export
+    ) and (req.output_format == OutputFormat.CBZ)
+    effective_confidence = (
+        req.bubble_confidence if req.bubble_confidence is not None else prefs.bubble_default_confidence
+    )
+    effective_free_text = (
+        req.include_free_text if req.include_free_text is not None else prefs.bubble_include_free_text
+    )
+    active_backend: BubbleDetectorBackend | None = None
+    bubbles_engine = ENGINE_NAME
 
     if (
         req.output_format in (OutputFormat.EPUB, OutputFormat.KEPUB)
@@ -542,9 +599,17 @@ def convert_and_export(
     for ch, images in chapter_images:
         chap_label = f"Cap. {ch['number']}" + (f" - {ch['title']}" if ch.get("title") else "")
         first_in_chapter = True
+        existing_bmap = (
+            load_bubble_map(Path(ch["folder_path"]) / "bubbles.json", expected_pages=len(images))
+            if req.output_format == OutputFormat.CBZ
+            else None
+        )
+        if existing_bmap and active_backend is None and existing_bmap.get("engine"):
+            bubbles_engine = str(existing_bmap["engine"])
 
-        for img_path in images:
-            pil_variants = process_page_image(
+        for img_idx_1based, img_path in enumerate(images, start=1):
+            ex_page = existing_bmap["pages"].get(str(img_idx_1based)) if existing_bmap else None
+            pil_variants = process_page_image_with_meta(
                 img_path,
                 auto_crop=auto_crop,
                 crop_black_borders=crop_black_borders,
@@ -565,7 +630,31 @@ def convert_and_export(
                 max_width=max_width,
                 max_height=max_height,
             )
-            for pil_img in pil_variants:
+            for pil_img, meta in pil_variants:
+                bubbles_page: dict[str, Any] | None = None
+                if req.output_format == OutputFormat.CBZ:
+                    if isinstance(ex_page, dict):
+                        projected = transform_bubbles_for_page(ex_page.get("bubbles", []), meta)
+                        if projected is not None:
+                            bubbles_page = dict(ex_page)
+                            bubbles_page["bubbles"] = projected
+                            bubbles_page["edited"] = bool(ex_page.get("edited", False))
+                    if bubbles_page is None and effective_generate_bubbles:
+                        from komahub.services.bubbles import detect_page_bubbles, get_default_backend  # noqa: PLC0415
+
+                        if active_backend is None:
+                            active_backend = (
+                                bubble_backend if bubble_backend is not None else get_default_backend(settings)
+                            )
+                        bubbles_engine = active_backend.engine_name
+                        bubbles_page = detect_page_bubbles(
+                            pil_img,
+                            backend=active_backend,
+                            direction=reading_direction.value,
+                            conf_threshold=effective_confidence,
+                            include_free_text=effective_free_text,
+                        )
+
                 if req.output_format == OutputFormat.PDF:
                     # Estimate bytes for PDF partitioning
                     est_bytes = max(4096, (pil_img.width * pil_img.height) // 3)
@@ -581,6 +670,7 @@ def convert_and_export(
                             is_chapter_start=first_in_chapter,
                             pil_image=pil_img,
                             est_bytes=est_bytes,
+                            bubbles_page=bubbles_page,
                         )
                     )
                 else:
@@ -596,6 +686,7 @@ def convert_and_export(
                             chapter_label=chap_label,
                             is_chapter_start=first_in_chapter,
                             est_bytes=len(data),
+                            bubbles_page=bubbles_page,
                         )
                     )
                 first_in_chapter = False
@@ -656,7 +747,13 @@ def convert_and_export(
                 if req.include_comic_info
                 else None
             )
-            _write_cbz(out_path, part_pages, comic_info)
+            has_bubbles = any(p.bubbles_page is not None for p in part_pages)
+            bubbles_json = (
+                build_bubbles_json_bytes(part_pages, reading_direction.value, bubbles_engine)
+                if (has_bubbles or effective_generate_bubbles)
+                else None
+            )
+            _write_cbz(out_path, part_pages, comic_info, bubbles_json=bubbles_json)
         elif req.output_format == OutputFormat.EPUB:
             _write_epub3_fixed_layout(
                 out_path=out_path,

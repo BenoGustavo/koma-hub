@@ -7,6 +7,7 @@ from typing import Any
 
 from komahub.config import Settings
 from komahub.db import Database
+from komahub.services.bubbles_core import sidecar_path_for_cbz
 from komahub.services.converter import sanitize_filename
 from komahub.services.imaging import list_sorted_images, natural_sort_key
 from komahub.services.importer import ARCHIVE_EXTENSIONS, import_archive_file, import_local_path
@@ -136,6 +137,9 @@ def copy_exports_to_destination(
         out_dir.mkdir(parents=True, exist_ok=True)
         dst_file = out_dir / src.name
         shutil.copy2(src, dst_file)
+        sidecar = sidecar_path_for_cbz(src)
+        if sidecar.is_file():
+            shutil.copy2(sidecar, out_dir / sidecar.name)
         size = dst_file.stat().st_size
         total_bytes += size
         copied.append(

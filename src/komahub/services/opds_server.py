@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import io
+import json
+import os
 import socket
 import zipfile
 from datetime import datetime, timezone
@@ -14,10 +17,17 @@ import segno
 from komahub.config import Settings
 from komahub.db import Database
 from komahub.models import ImageEncoding, OutputFormat, ReadingDirection
+from komahub.services.bubbles_core import (
+    EMBEDDED_FILENAME,
+    ENGINE_NAME,
+    load_bubble_map,
+    transform_bubbles_for_page,
+)
 from komahub.services.converter import (
     ProcessedPage,
     _write_cbz,
     _write_epub3_fixed_layout,
+    build_bubbles_json_bytes,
     build_comic_info_xml,
     sanitize_filename,
 )
@@ -26,7 +36,7 @@ from komahub.services.imaging import (
     get_preset,
     list_presets,
     list_sorted_images,
-    process_page_image,
+    process_page_image_with_meta,
 )
 
 ATOM_NS = "http://www.w3.org/2005/Atom"
@@ -511,11 +521,36 @@ def stream_page_jpeg(image_bytes_or_path: Path | bytes, max_width: int | None = 
 def build_chapter_cbz_bytes(chapter: dict[str, Any]) -> bytes:
     folder = Path(chapter["folder_path"])
     images = list_sorted_images(folder)
+    bubbles_path = folder / "bubbles.json"
+    bmap = load_bubble_map(bubbles_path, expected_pages=len(images)) if bubbles_path.is_file() else None
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
         for idx, img_path in enumerate(images, start=1):
             zf.write(img_path, arcname=f"{idx:04d}{img_path.suffix.lower()}")
+        if bmap is not None:
+            zf.writestr(
+                EMBEDDED_FILENAME,
+                json.dumps(bmap, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+            )
     return buf.getvalue()
+
+
+def _load_stamp(stamp_file: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(stamp_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def _write_stamp_atomic(stamp_file: Path, stamp: dict[str, Any]) -> None:
+    tmp_stamp = stamp_file.with_name(f"{stamp_file.name}.tmp")
+    try:
+        tmp_stamp.write_text(json.dumps(stamp, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp_stamp, stamp_file)
+    except BaseException:
+        tmp_stamp.unlink(missing_ok=True)
+        raise
 
 
 def build_or_get_cached_preset_chapter(
@@ -540,31 +575,60 @@ def build_or_get_cached_preset_chapter(
     cache_dir = settings.opds_cache_dir / sanitize_filename(preset.id)
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file = cache_dir / f"ch_{chapter['id']}.{ext}"
+    stamp_file = Path(f"{cache_file}.stamp.json")
 
     dl_name = sanitize_filename(f"{series['title']} - Cap {chapter['number']} [{preset.id}]") + f".{ext}"
     media_type = FORMAT_MIME.get(fmt.value, FORMAT_MIME["cbz"])
 
-    # Invalidate cache if chapter folder was modified after cache file creation
+    # Validate cache via nanosecond stamp covering preset, source images, and bubbles.json
     chap_folder = Path(chapter["folder_path"])
-    if cache_file.exists():
-        cache_mtime = cache_file.stat().st_mtime
-        latest_img_mtime = max((p.stat().st_mtime for p in list_sorted_images(chap_folder)), default=0.0)
-        if cache_mtime >= latest_img_mtime:
-            return cache_file, media_type, dl_name
+    images = list_sorted_images(chap_folder)
+    bubbles_path = chap_folder / "bubbles.json"
+    if bubbles_path.is_file():
+        b_stat = bubbles_path.stat()
+        bubbles_exists = True
+        bubbles_mtime_ns = b_stat.st_mtime_ns
+        bubbles_size = b_stat.st_size
+    else:
+        bubbles_exists = False
+        bubbles_mtime_ns = 0
+        bubbles_size = 0
 
-    # Build optimized chapter file into cache
+    preset_hash = hashlib.sha256(
+        json.dumps(preset.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    expected_stamp = {
+        "preset_hash": preset_hash,
+        "image_count": len(images),
+        "max_img_mtime_ns": max((p.stat().st_mtime_ns for p in images), default=0),
+        "bubbles_exists": bubbles_exists,
+        "bubbles_mtime_ns": bubbles_mtime_ns,
+        "bubbles_size": bubbles_size,
+    }
+    if cache_file.is_file() and stamp_file.is_file() and _load_stamp(stamp_file) == expected_stamp:
+        return cache_file, media_type, dl_name
+
+    # Build optimized chapter file into cache (never invoke live AI detection here)
     encoding = preset.image_encoding
     if fmt in (OutputFormat.EPUB, OutputFormat.KEPUB) and encoding == ImageEncoding.WEBP:
         encoding = ImageEncoding.JPEG
 
     reading_dir = ReadingDirection(series.get("reading_direction") or preset.reading_direction.value)
+    existing_bmap = (
+        load_bubble_map(bubbles_path, expected_pages=len(images))
+        if (fmt == OutputFormat.CBZ and bubbles_exists)
+        else None
+    )
+    bubbles_engine = str(existing_bmap.get("engine") or ENGINE_NAME) if existing_bmap else ENGINE_NAME
+
     processed_pages: list[ProcessedPage] = []
     chap_label = f"Cap. {chapter['number']}" + (f" - {chapter['title']}" if chapter.get("title") else "")
     page_idx = 0
     first_in_ch = True
 
-    for img_path in list_sorted_images(chap_folder):
-        variants = process_page_image(
+    for img_idx_1based, img_path in enumerate(images, start=1):
+        ex_page = existing_bmap["pages"].get(str(img_idx_1based)) if existing_bmap else None
+        variants = process_page_image_with_meta(
             img_path,
             auto_crop=preset.auto_crop,
             crop_black_borders=preset.crop_black_borders,
@@ -585,7 +649,14 @@ def build_or_get_cached_preset_chapter(
             max_width=preset.target_width,
             max_height=preset.target_height,
         )
-        for pil_img in variants:
+        for pil_img, meta in variants:
+            bubbles_page: dict[str, Any] | None = None
+            if fmt == OutputFormat.CBZ and isinstance(ex_page, dict):
+                projected = transform_bubbles_for_page(ex_page.get("bubbles", []), meta)
+                if projected is not None:
+                    bubbles_page = dict(ex_page)
+                    bubbles_page["bubbles"] = projected
+                    bubbles_page["edited"] = bool(ex_page.get("edited", False))
             data, iext, mime = encode_image(pil_img, encoding, quality=preset.quality)
             processed_pages.append(
                 ProcessedPage(
@@ -598,6 +669,7 @@ def build_or_get_cached_preset_chapter(
                     chapter_label=chap_label,
                     is_chapter_start=first_in_ch,
                     est_bytes=len(data),
+                    bubbles_page=bubbles_page,
                 )
             )
             first_in_ch = False
@@ -607,7 +679,12 @@ def build_or_get_cached_preset_chapter(
     tmp_out = cache_file.with_suffix(cache_file.suffix + ".tmp")
     if fmt == OutputFormat.CBZ:
         comic_info = build_comic_info_xml(series, title, chapter.get("volume"), [chapter], processed_pages, reading_dir)
-        _write_cbz(tmp_out, processed_pages, comic_info)
+        bubbles_json = (
+            build_bubbles_json_bytes(processed_pages, reading_dir.value, bubbles_engine)
+            if existing_bmap is not None
+            else None
+        )
+        _write_cbz(tmp_out, processed_pages, comic_info, bubbles_json=bubbles_json)
     else:
         _write_epub3_fixed_layout(
             tmp_out,
@@ -618,4 +695,5 @@ def build_or_get_cached_preset_chapter(
             kobo_kepub=(fmt == OutputFormat.KEPUB),
         )
     tmp_out.replace(cache_file)
+    _write_stamp_atomic(stamp_file, expected_stamp)
     return cache_file, media_type, dl_name

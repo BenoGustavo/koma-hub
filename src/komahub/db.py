@@ -750,6 +750,14 @@ class Database:
             row = conn.execute(sql, (doc_hash,)).fetchone()
         return self._hydrate_export(dict(row)) if row else None
 
+    def update_export_file_meta(self, export_id: int, file_size: int, kosync_hash: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE exports SET file_size = ?, kosync_hash = ? WHERE id = ?",
+                (int(file_size), str(kosync_hash), export_id),
+            )
+        return self.get_export(export_id)
+
     def delete_export(self, export_id: int) -> dict[str, Any] | None:
         exp = self.get_export(export_id)
         if not exp:

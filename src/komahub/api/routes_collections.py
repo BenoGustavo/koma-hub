@@ -497,6 +497,9 @@ def export_single_volume(
         preset_id=payload.preset_id,
         export_title=target["title"],
         volume=target["volume"],
+        generate_bubbles=payload.generate_bubbles,
+        bubble_confidence=payload.bubble_confidence,
+        include_free_text=payload.include_free_text,
     )
     return jobs.submit_convert(req)
 
@@ -527,6 +530,9 @@ def export_series_volumes(request: Request, series_id: int, payload: VolumeExpor
                 preset_id=payload.preset_id,
                 export_title=v["title"],
                 volume=v["volume"],
+                generate_bubbles=payload.generate_bubbles,
+                bubble_confidence=payload.bubble_confidence,
+                include_free_text=payload.include_free_text,
             )
         )
         queued.append(job.model_dump())
