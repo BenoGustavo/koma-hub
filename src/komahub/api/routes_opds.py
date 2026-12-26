@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import sqlite3
 import tempfile
+import threading
+import zipfile
+from collections import OrderedDict
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -9,8 +12,9 @@ from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
 from komahub.models import OpdsBrowseOut, OpdsFeedCreate, OpdsFeedOut, OpdsImportRequest
+from komahub.services.cbz_loader import list_cbz_image_entries
 from komahub.services.converter import sanitize_filename
-from komahub.services.imaging import get_preset, is_image_file, list_presets, list_sorted_images, natural_sort_key
+from komahub.services.imaging import get_preset, list_presets, list_sorted_images
 from komahub.services.koreader_profile import generate_koreader_manga_profile_lua
 from komahub.services.opds_client import browse_opds_url, import_from_opds
 from komahub.services.opds_server import (
@@ -35,6 +39,26 @@ from komahub.services.opds_server import (
 )
 
 router = APIRouter(tags=["opds"])
+_PSE_CBZ_INDEX_LOCK = threading.Lock()
+_PSE_CBZ_INDEX_CACHE: OrderedDict[tuple[str, int, int], list[str]] = OrderedDict()
+_PSE_CBZ_INDEX_MAX = 32
+
+
+def _cached_cbz_entries(fpath: Path) -> list[str]:
+    st = fpath.stat()
+    key = (str(fpath.resolve()), st.st_mtime_ns, st.st_size)
+    with _PSE_CBZ_INDEX_LOCK:
+        cached = _PSE_CBZ_INDEX_CACHE.get(key)
+        if cached is not None:
+            _PSE_CBZ_INDEX_CACHE.move_to_end(key)
+            return cached
+    entries = list_cbz_image_entries(fpath)
+    with _PSE_CBZ_INDEX_LOCK:
+        _PSE_CBZ_INDEX_CACHE[key] = entries
+        _PSE_CBZ_INDEX_CACHE.move_to_end(key)
+        while len(_PSE_CBZ_INDEX_CACHE) > _PSE_CBZ_INDEX_MAX:
+            _PSE_CBZ_INDEX_CACHE.popitem(last=False)
+    return entries
 
 
 def _base_url(request: Request) -> str:
@@ -232,18 +256,19 @@ def opds_pse_export_page(
     page_number: int,
     width: int | None = Query(default=None, ge=200, le=4000),
 ):
-    import zipfile
-
     exp = request.app.state.db.get_export(export_id)
     if not exp or exp["format"] != "cbz":
         raise HTTPException(status_code=404, detail="Exportação CBZ não encontrada.")
     fpath = Path(exp["file_path"])
     if not fpath.exists():
         raise HTTPException(status_code=404, detail="Arquivo ausente.")
+    try:
+        img_names = _cached_cbz_entries(fpath)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if page_number < 0 or page_number >= len(img_names):
+        raise HTTPException(status_code=404, detail="Página fora do intervalo.")
     with zipfile.ZipFile(fpath, "r") as zf:
-        img_names = sorted([n for n in zf.namelist() if is_image_file(n)], key=natural_sort_key)
-        if page_number < 0 or page_number >= len(img_names):
-            raise HTTPException(status_code=404, detail="Página fora do intervalo.")
         raw = zf.read(img_names[page_number])
     jpg = stream_page_jpeg(raw, max_width=width)
     return Response(content=jpg, media_type="image/jpeg")
