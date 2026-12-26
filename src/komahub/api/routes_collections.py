@@ -288,6 +288,11 @@ def get_reading_stats(request: Request):
 @router.get("/backup/export")
 def export_library_backup(request: Request):
     """Download a complete portable backup ZIP containing SQLite DB + JSON metadata snapshot."""
+    if not is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: apenas acesso local pode exportar o backup completo do banco de dados.",
+        )
     settings = request.app.state.settings
     db = request.app.state.db
 

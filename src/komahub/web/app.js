@@ -3514,7 +3514,9 @@ async function openPluginSettings(connectorId) {
         control = `<label>${esc(f.label)}</label><select class="input" data-pset-key="${esc(f.key)}">${(f.options || []).map((o) => `<option value="${esc(o)}" ${String(val) === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
       } else {
         const itype = f.type === "password" ? "password" : (f.type === "number" ? "number" : "text");
-        control = `<label>${esc(f.label)}</label><input type="${itype}" class="input" data-pset-key="${esc(f.key)}" value="${esc(val)}" placeholder="${esc(f.placeholder || "")}" />`;
+        const hasSecret = f.type === "password" && (data.configured_secrets || []).includes(f.key);
+        const placeholder = hasSecret ? "•••••••• (deixe vazio para manter)" : (f.placeholder || "");
+        control = `<label>${esc(f.label)}</label><input type="${itype}" class="input" data-pset-key="${esc(f.key)}" value="${esc(val)}" placeholder="${esc(placeholder)}" />`;
       }
       return `<div class="form-group">${control}${f.description ? `<small class="muted">${esc(f.description)}</small>` : ""}</div>`;
     })

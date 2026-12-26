@@ -273,17 +273,35 @@ async def run_global_monitor_now(request: Request):
 # ---- Per-Plugin Settings (Auto-generated Web UI Form) ----
 
 
+def _masked_plugin_values(conn) -> tuple[dict[str, Any], list[str]]:
+    raw = conn.get_all_config()
+    password_keys = {f.key for f in conn.manifest.config_schema if f.type == "password"}
+    values: dict[str, Any] = {}
+    configured_secrets: list[str] = []
+    for key, val in raw.items():
+        if key in password_keys:
+            if str(val or ""):
+                configured_secrets.append(key)
+            values[key] = ""
+        else:
+            values[key] = val
+    return values, configured_secrets
+
+
 @router.get("/api/plugins/{connector_id}/settings")
 def get_plugin_settings(request: Request, connector_id: str):
+    _require_loopback(request, "Acesso negado: apenas acesso local pode consultar configurações de plugins.")
     registry = request.app.state.registry
     conn = registry.get(connector_id)
     if not conn:
         raise HTTPException(status_code=404, detail=f"Conector '{connector_id}' não encontrado.")
+    values, configured_secrets = _masked_plugin_values(conn)
     return {
         "connector_id": connector_id,
         "name": conn.manifest.name,
         "schema": [f.to_model().model_dump() for f in conn.manifest.config_schema],
-        "values": conn.get_all_config(),
+        "values": values,
+        "configured_secrets": configured_secrets,
     }
 
 
@@ -295,8 +313,20 @@ def update_plugin_settings(request: Request, connector_id: str, payload: PluginS
     conn = registry.get(connector_id)
     if not conn:
         raise HTTPException(status_code=404, detail=f"Conector '{connector_id}' não encontrado.")
-    saved = db.save_plugin_settings(connector_id, payload.settings)
-    return {"connector_id": connector_id, "values": conn.get_all_config(), "saved": saved}
+    existing = db.get_plugin_settings(connector_id)
+    password_keys = {f.key for f in conn.manifest.config_schema if f.type == "password"}
+    merged = dict(payload.settings)
+    for key in password_keys:
+        if key in merged and merged[key] == "" and existing.get(key):
+            merged[key] = existing[key]
+    db.save_plugin_settings(connector_id, merged)
+    values, configured_secrets = _masked_plugin_values(conn)
+    return {
+        "connector_id": connector_id,
+        "values": values,
+        "configured_secrets": configured_secrets,
+        "saved": values,
+    }
 
 
 @router.delete("/api/plugins/installed/{source_file}")
