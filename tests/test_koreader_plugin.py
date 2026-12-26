@@ -16,6 +16,13 @@ from komahub.main import create_app
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_DIR = REPO_ROOT / "koreader-plugin" / "komabubbles.koplugin"
 TASK7_FILES = ("_meta.lua", "bubble_loader.lua", "bubble_layout.lua")
+ALL_PLUGIN_FILES = (
+    "_meta.lua",
+    "bubble_loader.lua",
+    "bubble_layout.lua",
+    "bubble_overlay.lua",
+    "main.lua",
+)
 
 _BLOCK_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _LUA_HEX_ESCAPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\\x[0-9a-fA-F]{2}")
@@ -173,14 +180,14 @@ def _find_lua_binary() -> str | None:
     return None
 
 
-@pytest.mark.parametrize("filename", TASK7_FILES)
-def test_task7_lua_files_exist_and_are_lua51_compatible(filename: str):
+@pytest.mark.parametrize("filename", ALL_PLUGIN_FILES)
+def test_all_plugin_lua_files_exist_and_are_lua51_compatible(filename: str):
     target = PLUGIN_DIR / filename
     assert target.is_file(), f"Missing plugin file: {target}"
     _assert_lua51_hygiene(target)
 
 
-def test_koreader_zip_packages_task7_plugin_files(tmp_path: Path):
+def test_koreader_zip_packages_all_plugin_files(tmp_path: Path):
     cfg = Settings(
         project_root=REPO_ROOT,
         data_dir=tmp_path / "data",
@@ -193,8 +200,29 @@ def test_koreader_zip_packages_task7_plugin_files(tmp_path: Path):
     assert resp.headers["content-type"] == "application/zip"
     with zipfile.ZipFile(io.BytesIO(resp.content), "r") as zf:
         names = set(zf.namelist())
-    for filename in TASK7_FILES:
+    for filename in ALL_PLUGIN_FILES:
         assert f"komabubbles.koplugin/{filename}" in names
+
+
+def test_koreader_install_plugin_copies_all_five_files(tmp_path: Path):
+    cfg = Settings(
+        project_root=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        plugins_dir=tmp_path / "plugins",
+    )
+    dest_dir = tmp_path / "koreader" / "plugins"
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/koreader/install-plugin",
+            json={"target_dir": str(dest_dir)},
+        )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["installed"] is True
+    installed_dir = dest_dir / "komabubbles.koplugin"
+    for filename in ALL_PLUGIN_FILES:
+        assert (installed_dir / filename).is_file(), f"Missing installed file: {filename}"
 
 
 def test_meta_lua_contract():
@@ -463,3 +491,176 @@ io.popen = orig_popen
 """
     res = subprocess.run([lua_bin, "-e", script], capture_output=True, text=True, check=False)
     assert res.returncode == 0, f"Lua test failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+
+
+def test_bubble_overlay_safety_invariants():
+    overlay_path = PLUGIN_DIR / "bubble_overlay.lua"
+    code, _strings = _assert_lua51_hygiene(overlay_path)
+    raw = overlay_path.read_text(encoding="utf-8")
+
+    # MuPDF renderPage safe contract & DocCache ownership
+    assert "document:transformRect(" in raw
+    assert "scaled_rect" in raw
+    assert "math.max(1," in raw
+    assert "Document.renderPage(" in raw
+    assert "self.view.state.rotation or 0" in raw or "view.state.rotation or 0" in raw
+    assert "tile.bb:copy()" in raw
+    assert not re.search(r"tile\.bb\s*:\s*free\s*\(", code), (
+        "NEVER call :free() on DocCache-owned tile.bb"
+    )
+    assert "self.cached_bb:free()" in code
+    assert "function BubbleOverlay:clearCache()" in raw
+
+    # Geometry, dirty tracking, DPI-independent zoom & clamped dither blit
+    assert "self.last_popup_rect = Geom:new" in raw
+    assert "Geom.boundingBox(" in raw
+    assert "self.last_dirty_rect" in raw
+    assert re.search(
+        r"BubbleLayout\.computeCropZoom\([^)]*view\.state\.zoom",
+        raw,
+    ), "computeCropZoom must receive view.state.zoom"
+    assert "math.min(bb_w, card_inner_w)" in raw
+    assert "math.min(bb_h, card_inner_h)" in raw
+    assert "ditherblitFrom(" in raw
+    assert "document.sw_dithering" in raw
+    assert "blitFrom(" in raw
+
+    # Font baseline centering via RenderText:sizeUtf8Text
+    assert "RenderText:sizeUtf8Text(0, false, face," in raw
+    assert "sz.y_top" in raw and "sz.y_bottom" in raw
+    assert "RenderText:renderUtf8Text(" in raw
+
+    # Number badges gated behind show_numbers and nil guards
+    assert "plugin.show_numbers" in raw
+    assert "view.state.offset" in raw
+    assert "view:pageToScreenTransform(" in raw
+    assert "view:getScreenPageArea(" in raw
+    assert "self.last_popup_rect = nil" in raw
+    assert "self.last_dirty_rect = nil" in raw
+
+
+def test_main_lua_lifecycle_and_safety_invariants():
+    main_path = PLUGIN_DIR / "main.lua"
+    code, _strings = _assert_lua51_hygiene(main_path)
+    raw = main_path.read_text(encoding="utf-8")
+
+    # FileManager loading: do NOT set is_doc_only = true
+    assert not re.search(r"is_doc_only\s*=\s*true", code), (
+        "main.lua must NOT set is_doc_only = true so Gesture Manager registers actions in FileManager"
+    )
+
+    # Dispatcher actions registered BEFORE document guard
+    init_start = raw.index("function KomaBubbles:init()")
+    init_body = raw[init_start:]
+    idx_disp_call = init_body.index("self:onDispatcherRegisterActions()")
+    idx_doc_guard = init_body.index("self.ui.document.info.configurable")
+    assert idx_disp_call < idx_doc_guard, (
+        "onDispatcherRegisterActions() must run BEFORE the document guard in init()"
+    )
+    for action_id, event_name, handler_name in (
+        ("komabubbles_toggle", "KomaBubblesToggle", "onKomaBubblesToggle"),
+        ("komabubbles_toggle_numbers", "KomaBubblesToggleNumbers", "onKomaBubblesToggleNumbers"),
+        ("komabubbles_toggle_popup", "KomaBubblesTogglePopup", "onKomaBubblesTogglePopup"),
+    ):
+        assert f'"{action_id}"' in raw
+        assert f'"{event_name}"' in raw
+        assert f"function KomaBubbles:{handler_name}(" in raw
+    assert raw.count("paging = true") >= 3
+
+    # self.overlay guards in all lifecycle & gesture handlers
+    for handler in (
+        "onReaderReady",
+        "onSetDimensions",
+        "onPageUpdate",
+        "onCloseDocument",
+        "onCloseWidget",
+        "onKomaBubblesToggle",
+        "onKomaBubblesToggleNumbers",
+        "onKomaBubblesTogglePopup",
+    ):
+        m = re.search(rf"function KomaBubbles:{handler}\([^)]*\)(.*?)\nend", raw, re.DOTALL)
+        assert m is not None, f"Missing handler {handler}"
+        assert "if not self.overlay then" in m.group(1), (
+            f"{handler} must guard 'if not self.overlay then return end'"
+        )
+
+    # Defaults OFF + menu sorting_hint
+    assert 'G_reader_settings:isTrue("komabubbles_enabled")' in raw
+    assert 'G_reader_settings:isTrue("komabubbles_show_numbers")' in raw
+    assert 'sorting_hint = "typeset"' in raw
+    assert "text_func" in raw
+
+    # _enterFocusViewMode: capture unprefixed doc.configurable keys, disable text_wrap + ReZoom BEFORE SetZoomMode("page")
+    enter_m = re.search(r"function KomaBubbles:_enterFocusViewMode\(\)(.*?)\nend", raw, re.DOTALL)
+    assert enter_m is not None
+    enter_body = enter_m.group(1)
+    assert "doc.configurable.zoom_mode_genus" in enter_body
+    assert "doc.configurable.zoom_mode_type" in enter_body
+    assert "doc.configurable.text_wrap" in enter_body
+    idx_wrap_off = enter_body.index("doc.configurable.text_wrap = 0")
+    idx_rezoom = enter_body.index('Event:new("ReZoom")')
+    idx_set_page = enter_body.index('Event:new("SetZoomMode", "page", "koptlistener")')
+    assert idx_wrap_off < idx_rezoom < idx_set_page
+    assert "sv.kopt_text_wrap == 1" in enter_body
+    assert 'Event:new("SetScrollMode", false)' in enter_body
+
+    # onSaveSettings: writes all 6 keys as ints for page_scroll/text_wrap, NO SetZoomMode, NO self.ui.document, NO return true
+    save_m = re.search(r"function KomaBubbles:onSaveSettings\(\)(.*?)\nend", raw, re.DOTALL)
+    assert save_m is not None
+    save_body = save_m.group(1)
+    for key in (
+        "zoom_mode",
+        "normal_zoom_mode",
+        "kopt_zoom_mode_genus",
+        "kopt_zoom_mode_type",
+        "kopt_page_scroll",
+        "kopt_text_wrap",
+    ):
+        assert f'"{key}"' in save_body, f"onSaveSettings missing key {key}"
+    assert "SetZoomMode" not in save_body
+    assert "self.ui.document" not in save_body
+    assert not re.search(r"\breturn\s+true\b", save_body)
+    assert "kopt_page_scroll" in save_body and "and 1 or 0" in save_body
+    assert "kopt_text_wrap" in save_body and "and 1 or 0" in save_body
+
+    # onCloseDocument must NOT clear _saved_view; onCloseWidget MUST clear _saved_view
+    close_doc_m = re.search(r"function KomaBubbles:onCloseDocument\(\)(.*?)\nend", raw, re.DOTALL)
+    assert close_doc_m is not None
+    assert "_saved_view = nil" not in close_doc_m.group(1)
+    assert "self.overlay:clearCache()" in close_doc_m.group(1)
+    assert "self.ui.paging.onGotoViewRel = self._orig_onGotoViewRel" in close_doc_m.group(1)
+
+    close_widget_m = re.search(r"function KomaBubbles:onCloseWidget\(\)(.*?)\nend", raw, re.DOTALL)
+    assert close_widget_m is not None
+    assert "self._saved_view = nil" in close_widget_m.group(1)
+
+    # _restoreFocusViewMode: SetZoomMode BEFORE SetScrollMode
+    restore_m = re.search(r"function KomaBubbles:_restoreFocusViewMode\(\)(.*?)\nend", raw, re.DOTALL)
+    assert restore_m is not None
+    restore_body = restore_m.group(1)
+    assert restore_body.index('Event:new("SetZoomMode"') < restore_body.index(
+        'Event:new("SetScrollMode"'
+    )
+    assert "self._saved_view = nil" in restore_body
+
+    # Navigation wrapper: pass multi-page jumps straight through, unconditionally clear _pending_nav_dir
+    reader_ready_body = raw[raw.index("function KomaBubbles:onReaderReady()") :]
+    assert "diff ~= 1 and diff ~= -1" in reader_ready_body
+    idx_pending_set = reader_ready_body.index("plugin._pending_nav_dir = dir")
+    idx_orig_call = reader_ready_body.index(
+        "plugin._orig_onGotoViewRel(paging, diff)", idx_pending_set
+    )
+    after_orig = reader_ready_body[idx_orig_call : idx_orig_call + 120]
+    assert "plugin._pending_nav_dir = nil" in after_orig
+    assert "BubbleLayout.resolvePageBoundary(" in raw
+
+    # Post-paint UI refresh (NEVER "partial")
+    assert 'return "ui",' in raw
+    assert '"partial"' not in code
+
+    # Touch zone overrides ONLY tap_forward and tap_backward
+    assert 'id = "komabubbles_popup_tap"' in raw
+    tz_m = re.search(r"overrides\s*=\s*\{([^}]*)\}", raw, re.DOTALL)
+    assert tz_m is not None
+    override_names = re.findall(r'"([^"]+)"', tz_m.group(1))
+    assert set(override_names) == {"tap_forward", "tap_backward"}
