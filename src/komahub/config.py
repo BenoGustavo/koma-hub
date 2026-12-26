@@ -63,6 +63,10 @@ class Settings:
         return self.data_dir / "cache" / "opds"
 
     @property
+    def models_dir(self) -> Path:
+        return self.data_dir / "models" / "bubbles"
+
+    @property
     def db_path(self) -> Path:
         return self.data_dir / "komahub.db"
 
@@ -75,6 +79,7 @@ class Settings:
             self.tmp_dir,
             self.watch_dir,
             self.opds_cache_dir,
+            self.models_dir,
             self.plugins_dir,
         ):
             d.mkdir(parents=True, exist_ok=True)

@@ -26,6 +26,14 @@ dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
 ]
+bubbles = [
+    "torch>=2.3.0",
+    "torchvision>=0.18.0",
+    "transformers>=4.49.0",
+    "ultralytics>=8.3.78",
+    "huggingface-hub>=0.24.0",
+    "safetensors>=0.4.3",
+]
 
 [project.urls]
 Homepage = "https://github.com/BenoGustavo/koma-hub"
