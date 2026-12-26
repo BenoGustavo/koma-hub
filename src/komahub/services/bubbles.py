@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import re
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,27 @@ _PACKAGE_FLOORS: tuple[tuple[str, str], ...] = (
 )
 _VALID_SCAN_MODES = frozenset({"force", "rescan_unedited", "missing_only"})
 _CACHE_CLEAR_INTERVAL = 25
+_STDLIB_VERSION_RE = re.compile(
+    r"^\s*v?(?P<release>\d+(?:\.\d+)*)"
+    r"(?:[._-]?(?P<stage>dev|a|alpha|b|beta|c|rc|pre|preview|post|rev|r)[._-]?(?P<stage_num>\d*))?"
+    r"(?:\+[0-9A-Za-z._-]+)?\s*$",
+    re.IGNORECASE,
+)
+_VERSION_STAGE_RANK = {
+    "dev": 0,
+    "a": 1,
+    "alpha": 1,
+    "b": 2,
+    "beta": 2,
+    "c": 3,
+    "rc": 3,
+    "pre": 3,
+    "preview": 3,
+    None: 4,
+    "post": 5,
+    "rev": 5,
+    "r": 5,
+}
 
 # Re-entrant so direct RtDetrYoloBackend.detect() calls and detect_page_bubbles()
 # calls both serialize across threads without self-deadlocking on the same thread.
@@ -72,9 +94,34 @@ def _validate_scan_mode(scan_mode: str) -> str:
     return scan_mode
 
 
-def _check_missing_packages() -> list[str]:
-    from packaging.version import InvalidVersion, Version
+def _parse_version_fallback(raw: str) -> tuple[tuple[int, ...], int, int] | None:
+    match = _STDLIB_VERSION_RE.match(raw)
+    if match is None:
+        return None
+    parts = [int(p) for p in match.group("release").split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    stage = match.group("stage")
+    stage_key = stage.lower() if stage is not None else None
+    stage_num_raw = match.group("stage_num")
+    stage_num = int(stage_num_raw) if stage_num_raw else 0
+    return (tuple(parts), _VERSION_STAGE_RANK[stage_key], stage_num)
 
+
+def _is_version_below(installed: str, min_ver: str) -> bool:
+    try:
+        from packaging.version import InvalidVersion, Version  # noqa: PLC0415
+    except ImportError:
+        inst_v = _parse_version_fallback(installed)
+        min_v = _parse_version_fallback(min_ver)
+        return inst_v is None or min_v is None or inst_v < min_v
+    try:
+        return Version(installed) < Version(min_ver)
+    except InvalidVersion:
+        return True
+
+
+def _check_missing_packages() -> list[str]:
     missing: list[str] = []
     for pkg_name, min_ver in _PACKAGE_FLOORS:
         try:
@@ -82,10 +129,7 @@ def _check_missing_packages() -> list[str]:
         except importlib.metadata.PackageNotFoundError:
             missing.append(f"{pkg_name}>={min_ver}")
             continue
-        try:
-            if Version(installed) < Version(min_ver):
-                missing.append(f"{pkg_name}>={min_ver} (found {installed})")
-        except InvalidVersion:
+        if _is_version_below(installed, min_ver):
             missing.append(f"{pkg_name}>={min_ver} (found {installed})")
     return missing
 
@@ -129,15 +173,24 @@ def _probe_nvidia_smi() -> tuple[str | None, float | None]:
     return (gpu_name, vram_gb)
 
 
-def _models_ready(settings: Settings) -> bool:
+def _rtdetr_dir_ready(settings: Settings) -> bool:
     rtdetr_dir = settings.models_dir / "rtdetr-v2"
-    panel_weights = settings.models_dir / "panels" / PANEL_MODEL_FILENAME
-    has_rtdetr_weights = rtdetr_dir.is_dir() and (
-        any(rtdetr_dir.glob("*.safetensors")) or any(rtdetr_dir.glob("*.bin"))
+    if not rtdetr_dir.is_dir() or not (rtdetr_dir / "config.json").is_file():
+        return False
+    return any(
+        p.is_file() and p.stat().st_size > 0
+        for pattern in ("*.safetensors", "*.bin")
+        for p in rtdetr_dir.glob(pattern)
     )
-    rtdetr_ready = has_rtdetr_weights and (rtdetr_dir / "config.json").is_file()
-    panel_ready = panel_weights.is_file() and panel_weights.stat().st_size > 0
-    return rtdetr_ready and panel_ready
+
+
+def _panel_weights_ready(settings: Settings) -> bool:
+    panel_weights = settings.models_dir / "panels" / PANEL_MODEL_FILENAME
+    return panel_weights.is_file() and panel_weights.stat().st_size > 0
+
+
+def _models_ready(settings: Settings) -> bool:
+    return _rtdetr_dir_ready(settings) and _panel_weights_ready(settings)
 
 
 def get_bubble_ai_status(settings: Settings) -> dict[str, Any]:
@@ -243,7 +296,7 @@ class RtDetrYoloBackend:
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
         rtdetr_dir = self.settings.models_dir / "rtdetr-v2"
-        if rtdetr_dir.is_dir() and (rtdetr_dir / "config.json").is_file():
+        if _rtdetr_dir_ready(self.settings):
             source = str(rtdetr_dir)
             hf_kwargs: dict[str, Any] = {}
         else:
@@ -251,7 +304,7 @@ class RtDetrYoloBackend:
             hf_kwargs = {"cache_dir": str(self.settings.models_dir / "hf_cache")}
 
         panel_weights_path = self.settings.models_dir / "panels" / PANEL_MODEL_FILENAME
-        if not panel_weights_path.is_file():
+        if not _panel_weights_ready(self.settings):
             raise FileNotFoundError(
                 f"Panel detector weights not found at '{panel_weights_path}'. "
                 "Run download_bubble_models() first."

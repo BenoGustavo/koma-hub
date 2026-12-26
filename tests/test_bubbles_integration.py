@@ -356,6 +356,7 @@ def test_rtdetr_yolo_backend_fallback_to_classic_panels_and_no_deadlock(
     rtdetr_dir.mkdir(parents=True)
     panels_dir.mkdir(parents=True)
     (rtdetr_dir / "config.json").write_text("{}", encoding="utf-8")
+    (rtdetr_dir / "model.safetensors").write_bytes(b"weights")
     (panels_dir / PANEL_MODEL_FILENAME).write_bytes(b"pt")
 
     # Build a synthetic 2-panel manga image separated by a horizontal white gutter
@@ -490,3 +491,135 @@ def test_download_bubble_models_uses_expected_repos_and_paths(
     assert calls[1][1]["filename"] == PANEL_MODEL_FILENAME
     assert calls[1][1]["local_dir"] == str(cfg.models_dir / "panels")
     assert len(progress) == 3
+
+
+def test_status_falls_back_without_packaging_installed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
+    versions = {
+        "torch": "2.2.0",
+        "torchvision": "0.18.0+cu126",
+        "transformers": "4.49.0rc1",
+        "ultralytics": "8.3.78.post1",
+        "huggingface-hub": "0.24",
+        "safetensors": "bad-ver",
+    }
+
+    monkeypatch.setitem(sys.modules, "packaging", None)
+    monkeypatch.setitem(sys.modules, "packaging.version", None)
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: versions[name])
+
+    st = get_bubble_ai_status(cfg)
+    assert any(m.startswith("torch>=2.3.0") for m in st["missing_packages"])
+    assert any(m.startswith("transformers>=4.49.0") for m in st["missing_packages"])
+    assert any(m.startswith("safetensors>=0.4.3") for m in st["missing_packages"])
+    assert not any(m.startswith("torchvision") for m in st["missing_packages"])
+    assert not any(m.startswith("ultralytics") for m in st["missing_packages"])
+    assert not any(m.startswith("huggingface-hub") for m in st["missing_packages"])
+
+
+def test_partial_download_rejected_by_status_and_backend(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
+    rtdetr_dir = cfg.models_dir / "rtdetr-v2"
+    panels_dir = cfg.models_dir / "panels"
+    rtdetr_dir.mkdir(parents=True)
+    panels_dir.mkdir(parents=True)
+    # Interrupted download: config.json without weights + 0-byte best.pt
+    (rtdetr_dir / "config.json").write_text("{}", encoding="utf-8")
+    (panels_dir / PANEL_MODEL_FILENAME).write_bytes(b"")
+
+    assert get_bubble_ai_status(cfg)["models_ready"] is False
+
+    seen_sources: list[tuple[str, dict]] = []
+
+    class _FakeArray:
+        def __init__(self, data):
+            self._data = data
+
+        def tolist(self):
+            return self._data
+
+    class _FakeTensor:
+        device = "cpu"
+
+        def to(self, device):
+            return self
+
+    class _FakeInferenceMode:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+    fake_torch.float16 = "float16"
+    fake_torch.inference_mode = _FakeInferenceMode
+    fake_torch.tensor = lambda data, device=None: _FakeTensor()
+
+    class _FakeProcessor:
+        @classmethod
+        def from_pretrained(cls, source, **kwargs):
+            seen_sources.append((source, kwargs))
+            return cls()
+
+        def __call__(self, images, return_tensors="pt"):
+            return {"pixel_values": _FakeTensor()}
+
+        def post_process_object_detection(self, outputs, threshold, target_sizes):
+            return [{"boxes": _FakeArray([]), "scores": _FakeArray([]), "labels": _FakeArray([])}]
+
+    class _FakeModel:
+        config = types.SimpleNamespace(id2label={0: "bubble"})
+
+        @classmethod
+        def from_pretrained(cls, source, **kwargs):
+            return cls()
+
+        def to(self, device):
+            return self
+
+        def eval(self):
+            return self
+
+        def __call__(self, **inputs):
+            return types.SimpleNamespace(logits=_FakeTensor())
+
+    fake_transformers = types.ModuleType("transformers")
+    fake_transformers.AutoImageProcessor = _FakeProcessor
+    fake_transformers.AutoModelForObjectDetection = _FakeModel
+
+    class _FakeYOLO:
+        def __init__(self, weights_path: str):
+            self.weights_path = weights_path
+
+        def predict(self, source, verbose=False, device="cpu"):
+            return [types.SimpleNamespace(boxes=None)]
+
+    fake_ultralytics = types.ModuleType("ultralytics")
+    fake_ultralytics.YOLO = _FakeYOLO
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+    monkeypatch.setitem(sys.modules, "ultralytics", fake_ultralytics)
+
+    img = Image.new("RGB", (200, 300), (255, 255, 255))
+    backend = RtDetrYoloBackend(cfg)
+    with pytest.raises(FileNotFoundError, match="Panel detector weights not found"):
+        backend.detect(img)
+    assert seen_sources == []
+
+    # Once best.pt is non-empty, incomplete rtdetr-v2/ (even with 0-byte weights) falls back to HF ID.
+    (rtdetr_dir / "model.safetensors").write_bytes(b"")
+    (panels_dir / PANEL_MODEL_FILENAME).write_bytes(b"pt")
+    assert get_bubble_ai_status(cfg)["models_ready"] is False
+    backend.detect(img)
+    assert seen_sources == [
+        (BUBBLE_MODEL_ID, {"cache_dir": str(cfg.models_dir / "hf_cache")})
+    ]
