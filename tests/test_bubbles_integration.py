@@ -2236,6 +2236,9 @@ def test_native_path_picker_endpoint_security_lock_and_ui_buttons(tmp_path: Path
             assert f'data-pick-target="{target_id}"' in html
         assert 'data-pick-target="imp-local-path" data-pick-mode="directory"' in html
         assert 'data-pick-target="imp-local-path" data-pick-mode="file"' in html
+        app_js = client.get("/static/app.js").text
+        assert '"/api/system/pick-path"' in app_js
+        assert '"Content-Type": "application/json"' in app_js.split('"/api/system/pick-path"', 1)[1][:160]
 
         # 2. UNC initial_dir is rejected unconditionally
         r_unc = client.post("/api/system/pick-path", json={"mode": "directory", "initial_dir": r"\/evil\share"})

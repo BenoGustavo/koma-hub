@@ -114,12 +114,15 @@ function toast(msg, kind = "ok") {
 async function api(url, opts = {}) {
   const headers = new Headers(opts.headers || {});
   headers.set("X-KomaHub-Profile", String(state.activeProfileId || 1));
+  if (typeof opts.body === "string" && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const res = await fetch(url, { ...opts, headers });
   if (!res.ok) {
     let detail = res.statusText;
     try {
       const data = await res.json();
-      detail = data.detail || JSON.stringify(data);
+      detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail ?? data);
     } catch {}
     throw new Error(detail);
   }
@@ -3692,6 +3695,7 @@ document.addEventListener("click", async (ev) => {
   try {
     const res = await api("/api/system/pick-path", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         mode,
         initial_dir: input.value.trim() || null,
