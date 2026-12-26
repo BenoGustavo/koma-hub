@@ -21,11 +21,13 @@ from komahub.services.bubbles_core import (
     reorder_page_bubbles,
     save_bubble_map_atomic,
     sidecar_path_for_cbz,
+    validate_bubble_map,
 )
 from komahub.services.cbz_loader import (
     list_cbz_image_entries,
     mupdf_natcasecmp_key,
     open_cbz_page_image,
+    read_embedded_bubbles_json,
 )
 from komahub.services.imaging import list_sorted_images
 from komahub.services.panels import detect_panels_from_image
@@ -441,7 +443,13 @@ def detect_page_bubbles(
     ordered = reorder_page_bubbles(
         filtered, panels, page_w=page_w, page_h=page_h, direction=direction
     )
-    return {"bubbles": ordered, "edited": False}
+    return {
+        "w": int(page_w),
+        "h": int(page_h),
+        "spread": (page_w / max(1, page_h)) >= 1.25,
+        "edited": False,
+        "bubbles": ordered,
+    }
 
 
 def scan_chapter_bubbles(
@@ -548,6 +556,10 @@ def scan_cbz_file(
     entries = list_cbz_image_entries(target)
     total = len(entries)
     existing = load_bubble_map(sidecar, expected_pages=total)
+    if existing is None and scan_mode == "rescan_unedited":
+        embedded = read_embedded_bubbles_json(target)
+        if embedded is not None:
+            existing = validate_bubble_map(embedded, expected_pages=total)
 
     fresh_pages: dict[str, dict[str, Any]] = {}
     scanned_pages = 0

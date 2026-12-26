@@ -464,6 +464,8 @@ class JobManager:
                     self._update_job(job.id, current_step=done, total_steps=total, progress=pct, message=msg)
 
                 download_bubble_models(self.settings, progress_cb=on_progress)
+                if cancel_ev.is_set():
+                    raise JobCancelledError()
                 self._update_job(
                     job.id,
                     status="completed",
@@ -525,6 +527,8 @@ class JobManager:
                     if res["skipped"]
                     else f"Concluído: {res['scanned_pages']}/{res['source_pages']} página(s) analisadas."
                 )
+                if cancel_ev.is_set():
+                    raise JobCancelledError()
                 self._update_job(
                     job.id,
                     status="completed",
@@ -579,6 +583,8 @@ class JobManager:
                     progress_cb=on_progress,
                     cancel_cb=cancel_ev.is_set,
                 )
+                if cancel_ev.is_set():
+                    raise JobCancelledError()
                 self._update_job(
                     job.id,
                     status="completed",

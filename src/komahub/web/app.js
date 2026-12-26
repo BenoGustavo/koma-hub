@@ -50,6 +50,8 @@ const state = {
   targets: [],
   jobs: [],
   watches: [],
+  watchGenerateBubbles: null,
+  watchGenerateBubblesDirty: false,
   pluginRepos: [],
   activePluginSettings: null,
   activeSeries: null,
@@ -1754,6 +1756,8 @@ async function loadWatchAutomation() {
   $("#watch-interval-input").value = cfg.interval_seconds || 20;
   $("#watch-enabled-toggle").checked = !!cfg.enabled;
   $("#watch-autoconv-toggle").checked = !!cfg.auto_convert;
+  state.watchGenerateBubbles = cfg.generate_bubbles === undefined ? null : cfg.generate_bubbles;
+  state.watchGenerateBubblesDirty = false;
   $("#watch-generate-bubbles").checked = cfg.generate_bubbles ?? !!state.prefs.generate_bubbles_on_export;
 
   const pSel = $("#watch-preset-select");
@@ -1776,8 +1780,18 @@ async function loadWatchAutomation() {
   }
 }
 
+$("#watch-generate-bubbles").addEventListener("change", () => {
+  state.watchGenerateBubblesDirty = true;
+});
+
 $("#btn-save-watch-auto").addEventListener("click", async () => {
   const copyTargetVal = $("#watch-copy-target-select").value;
+  const watchBubEl = $("#watch-generate-bubbles");
+  const generateBubbles = watchBubEl.disabled
+    ? state.watchGenerateBubbles
+    : state.watchGenerateBubbles === null && !state.watchGenerateBubblesDirty
+    ? null
+    : watchBubEl.checked;
   try {
     await api("/api/watch/automation", {
       method: "PUT",
@@ -1790,7 +1804,7 @@ $("#btn-save-watch-auto").addEventListener("click", async () => {
         preset_id: $("#watch-preset-select").value || "koreader",
         output_format: $("#watch-format-select").value || "cbz",
         auto_copy_target_id: copyTargetVal ? Number(copyTargetVal) : null,
-        generate_bubbles: $("#watch-generate-bubbles").disabled ? false : $("#watch-generate-bubbles").checked,
+        generate_bubbles: generateBubbles,
       }),
     });
     toast("Regras de automação do Watch Folder salvas!");
@@ -3454,6 +3468,10 @@ function applyPreferences(prefs) {
   if (convBub && !convBub.disabled) convBub.checked = !!p.generate_bubbles_on_export;
   const volBub = $("#vol-generate-bubbles");
   if (volBub && !volBub.disabled) volBub.checked = !!p.generate_bubbles_on_export;
+  const prefConf = $("#pref-bubble-confidence");
+  if (prefConf) prefConf.value = p.bubble_default_confidence ?? 0.35;
+  const prefFreeText = $("#pref-bubble-free-text");
+  if (prefFreeText) prefFreeText.checked = !!p.bubble_include_free_text;
 
   $$("[data-pick-theme]").forEach((b) => b.classList.toggle("active", b.dataset.pickTheme === p.theme));
   $$("[data-pick-accent]").forEach((b) => b.classList.toggle("active", b.dataset.pickAccent === p.accent));

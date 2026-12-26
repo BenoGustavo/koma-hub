@@ -198,8 +198,25 @@ function BubbleLoader.loadForFile(filepath, doc_pages)
         local cmd = util.shell_escape({ "unzip", "-qqp", filepath, "KomaBubbles.json" }) .. " 2>/dev/null"
         local raw = runCommand(cmd)
         if not raw or not raw:match("%S") then
-            local fallback_cmd = util.shell_escape({ "unzip", "-qqp", filepath, "*/KomaBubbles.json" }) .. " 2>/dev/null"
-            raw = runCommand(fallback_cmd)
+            local list_cmd = util.shell_escape({ "unzip", "-Z1", filepath }) .. " 2>/dev/null"
+            local listing = runCommand(list_cmd)
+            if listing and listing:match("%S") then
+                local matched_entry = nil
+                for line in listing:gmatch("[^\r\n]+") do
+                    local norm = line:gsub("\\", "/")
+                    if not norm:lower():find("__macosx/", 1, true) then
+                        local base = norm:match("([^/]+)$") or norm
+                        if base:lower() == "komabubbles.json" then
+                            matched_entry = line
+                            break
+                        end
+                    end
+                end
+                if matched_entry then
+                    local entry_cmd = util.shell_escape({ "unzip", "-qqp", filepath, matched_entry }) .. " 2>/dev/null"
+                    raw = runCommand(entry_cmd)
+                end
+            end
         end
         if raw and raw:match("%S") then
             return parseAndValidate(raw, doc_pages, "embedded")

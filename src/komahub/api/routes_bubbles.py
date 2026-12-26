@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import threading
 import zipfile
@@ -55,6 +56,18 @@ _PAGE_IMAGE_JPEG_QUALITY = 85
 _PAGE_IMAGE_CACHE_MAX = 24
 _PAGE_IMAGE_CACHE_LOCK = threading.Lock()
 _PAGE_IMAGE_CACHE: OrderedDict[tuple[str, int, int], bytes] = OrderedDict()
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_path_lock(path: Path) -> threading.Lock:
+    key = os.path.normcase(str(path.resolve(strict=False)))
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PATH_LOCKS[key] = lock
+        return lock
 
 
 def _utc_now_iso() -> str:
@@ -551,12 +564,13 @@ def update_chapter_page_bubbles_route(
     series = db.get_series(int(chap["series_id"]))
     direction = str((series or {}).get("reading_direction") or "rtl")
     bpath = folder / "bubbles.json"
-    bmap = load_bubble_map(bpath, expected_pages=page_count)
-    if bmap is None:
-        bmap = make_empty_bubble_map(source_pages=page_count, direction=direction)
+    with _get_path_lock(bpath):
+        bmap = load_bubble_map(bpath, expected_pages=page_count)
+        if bmap is None:
+            bmap = make_empty_bubble_map(source_pages=page_count, direction=direction)
 
-    page_data = _apply_page_update(bmap, page_num, payload, w, h)
-    save_bubble_map_atomic(bpath, bmap)
+        page_data = _apply_page_update(bmap, page_num, payload, w, h)
+        save_bubble_map_atomic(bpath, bmap)
     return {
         "saved": True,
         "page": page_num,
@@ -614,45 +628,46 @@ def update_cbz_page_bubbles_route(
     settings, db = _ctx(request)
     cbz_path, exp = resolve_cbz_target(path, export_id, request, settings, db)
     is_managed_export = exp is not None
-    entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=is_managed_export)
-    page_count = len(entries)
-    _resolve_page_or_400(page, page_count)
+    with _get_path_lock(cbz_path):
+        entries = _list_cbz_entries_or_400(cbz_path, is_managed_export=is_managed_export)
+        page_count = len(entries)
+        _resolve_page_or_400(page, page_count)
 
-    try:
-        with zipfile.ZipFile(cbz_path, "r") as zf:
-            img = open_cbz_page_image(zf, entries[page - 1])
-            w, h = img.size
-    except (ValueError, zipfile.BadZipFile, OSError) as exc:
-        detail = (
-            "Não foi possível ler a página do CBZ da exportação."
-            if is_managed_export
-            else str(exc)
-        )
-        raise HTTPException(status_code=400, detail=detail) from exc
-
-    _, bmap = _load_cbz_bubble_map(
-        cbz_path,
-        page_count,
-        prefer_embedded=is_managed_export,
-        default_direction=_export_default_direction(db, exp),
-    )
-    page_data = _apply_page_update(bmap, page, payload, w, h)
-
-    if exp is not None:
         try:
-            write_embedded_bubbles_json_atomic(cbz_path, bmap)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail="Não foi possível atualizar o CBZ da exportação.",
-            ) from exc
-        file_size = cbz_path.stat().st_size
-        doc_hash = koreader_partial_md5(cbz_path)
-        db.update_export_file_meta(int(exp["id"]), file_size, doc_hash)
-        target = "embedded"
-    else:
-        save_bubble_map_atomic(sidecar_path_for_cbz(cbz_path), bmap)
-        target = "sidecar"
+            with zipfile.ZipFile(cbz_path, "r") as zf:
+                img = open_cbz_page_image(zf, entries[page - 1])
+                w, h = img.size
+        except (ValueError, zipfile.BadZipFile, OSError) as exc:
+            detail = (
+                "Não foi possível ler a página do CBZ da exportação."
+                if is_managed_export
+                else str(exc)
+            )
+            raise HTTPException(status_code=400, detail=detail) from exc
+
+        _, bmap = _load_cbz_bubble_map(
+            cbz_path,
+            page_count,
+            prefer_embedded=is_managed_export,
+            default_direction=_export_default_direction(db, exp),
+        )
+        page_data = _apply_page_update(bmap, page, payload, w, h)
+
+        if exp is not None:
+            try:
+                write_embedded_bubbles_json_atomic(cbz_path, bmap)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Não foi possível atualizar o CBZ da exportação.",
+                ) from exc
+            file_size = cbz_path.stat().st_size
+            doc_hash = koreader_partial_md5(cbz_path)
+            db.update_export_file_meta(int(exp["id"]), file_size, doc_hash)
+            target = "embedded"
+        else:
+            save_bubble_map_atomic(sidecar_path_for_cbz(cbz_path), bmap)
+            target = "sidecar"
 
     return {
         "saved": True,

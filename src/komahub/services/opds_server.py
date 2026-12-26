@@ -5,6 +5,7 @@ import io
 import json
 import os
 import socket
+import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -544,12 +545,23 @@ def _load_stamp(stamp_file: Path) -> dict[str, Any] | None:
 
 
 def _write_stamp_atomic(stamp_file: Path, stamp: dict[str, Any]) -> None:
-    tmp_stamp = stamp_file.with_name(f"{stamp_file.name}.tmp")
+    encoded = json.dumps(stamp, sort_keys=True, separators=(",", ":"))
+    tmp_stamp: Path | None = None
     try:
-        tmp_stamp.write_text(json.dumps(stamp, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=stamp_file.parent,
+            prefix=f".{stamp_file.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_stamp = Path(tmp_file.name)
+            tmp_file.write(encoded)
         os.replace(tmp_stamp, stamp_file)
     except BaseException:
-        tmp_stamp.unlink(missing_ok=True)
+        if tmp_stamp is not None:
+            tmp_stamp.unlink(missing_ok=True)
         raise
 
 
@@ -594,11 +606,13 @@ def build_or_get_cached_preset_chapter(
         bubbles_mtime_ns = 0
         bubbles_size = 0
 
+    reading_dir = ReadingDirection(series.get("reading_direction") or preset.reading_direction.value)
     preset_hash = hashlib.sha256(
         json.dumps(preset.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     expected_stamp = {
         "preset_hash": preset_hash,
+        "reading_direction": reading_dir.value,
         "image_count": len(images),
         "max_img_mtime_ns": max((p.stat().st_mtime_ns for p in images), default=0),
         "bubbles_exists": bubbles_exists,
@@ -613,7 +627,6 @@ def build_or_get_cached_preset_chapter(
     if fmt in (OutputFormat.EPUB, OutputFormat.KEPUB) and encoding == ImageEncoding.WEBP:
         encoding = ImageEncoding.JPEG
 
-    reading_dir = ReadingDirection(series.get("reading_direction") or preset.reading_direction.value)
     existing_bmap = (
         load_bubble_map(bubbles_path, expected_pages=len(images))
         if (fmt == OutputFormat.CBZ and bubbles_exists)
@@ -655,6 +668,9 @@ def build_or_get_cached_preset_chapter(
                 projected = transform_bubbles_for_page(ex_page.get("bubbles", []), meta)
                 if projected is not None:
                     bubbles_page = dict(ex_page)
+                    bubbles_page["w"] = pil_img.width
+                    bubbles_page["h"] = pil_img.height
+                    bubbles_page["spread"] = (pil_img.width / max(1, pil_img.height)) >= 1.25
                     bubbles_page["bubbles"] = projected
                     bubbles_page["edited"] = bool(ex_page.get("edited", False))
             data, iext, mime = encode_image(pil_img, encoding, quality=preset.quality)
@@ -676,24 +692,36 @@ def build_or_get_cached_preset_chapter(
             page_idx += 1
 
     title = f"{series['title']} - {chap_label}"
-    tmp_out = cache_file.with_suffix(cache_file.suffix + ".tmp")
-    if fmt == OutputFormat.CBZ:
-        comic_info = build_comic_info_xml(series, title, chapter.get("volume"), [chapter], processed_pages, reading_dir)
-        bubbles_json = (
-            build_bubbles_json_bytes(processed_pages, reading_dir.value, bubbles_engine)
-            if existing_bmap is not None
-            else None
-        )
-        _write_cbz(tmp_out, processed_pages, comic_info, bubbles_json=bubbles_json)
-    else:
-        _write_epub3_fixed_layout(
-            tmp_out,
-            series,
-            title,
-            processed_pages,
-            reading_dir,
-            kobo_kepub=(fmt == OutputFormat.KEPUB),
-        )
-    tmp_out.replace(cache_file)
+    tmp_out: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=cache_file.parent,
+            prefix=f".{cache_file.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_out = Path(tmp_file.name)
+        if fmt == OutputFormat.CBZ:
+            comic_info = build_comic_info_xml(series, title, chapter.get("volume"), [chapter], processed_pages, reading_dir)
+            bubbles_json = (
+                build_bubbles_json_bytes(processed_pages, reading_dir.value, bubbles_engine)
+                if existing_bmap is not None
+                else None
+            )
+            _write_cbz(tmp_out, processed_pages, comic_info, bubbles_json=bubbles_json)
+        else:
+            _write_epub3_fixed_layout(
+                tmp_out,
+                series,
+                title,
+                processed_pages,
+                reading_dir,
+                kobo_kepub=(fmt == OutputFormat.KEPUB),
+            )
+        os.replace(tmp_out, cache_file)
+    except BaseException:
+        if tmp_out is not None:
+            tmp_out.unlink(missing_ok=True)
+        raise
     _write_stamp_atomic(stamp_file, expected_stamp)
     return cache_file, media_type, dl_name

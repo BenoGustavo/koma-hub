@@ -258,7 +258,10 @@ def test_bubble_loader_contracts_and_precedence():
     assert '/bubbles.json"' in raw
     assert '.sdr/bubbles.json"' in raw
     assert 'util.shell_escape({ "unzip", "-qqp", filepath, "KomaBubbles.json" }) .. " 2>/dev/null"' in raw
-    assert 'util.shell_escape({ "unzip", "-qqp", filepath, "*/KomaBubbles.json" }) .. " 2>/dev/null"' in raw
+    assert 'util.shell_escape({ "unzip", "-Z1", filepath }) .. " 2>/dev/null"' in raw
+    assert 'util.shell_escape({ "unzip", "-qqp", filepath, matched_entry }) .. " 2>/dev/null"' in raw
+    assert "__macosx/" in raw.lower()
+    assert "*/KomaBubbles.json" not in raw
     assert 'io.popen(cmd, "r")' in raw
     assert '.cbz' in raw.lower()
 
@@ -481,9 +484,10 @@ fake_files["/sidecar/vol1.sdr/bubbles.json"] = "OK_SDR"
 loaded = Loader.loadForFile("/books/vol1.cbz", 2)
 assert(loaded and loaded.source == "sdr" and loaded.total_bubbles == 1)
 
--- Tier 3 (.cbz embedded) fallback including */KomaBubbles.json
+-- Tier 3 (.cbz embedded) subfolder fallback selects first non-__MACOSX entry without concatenating
 fake_files["/sidecar/vol1.sdr/bubbles.json"] = nil
-fake_unzip["'unzip' '-qqp' '/books/vol1.cbz' '*/KomaBubbles.json' 2>/dev/null"] = "OK_EMB"
+fake_unzip["'unzip' '-Z1' '/books/vol1.cbz' 2>/dev/null"] = "__MACOSX/KomaBubbles.json\nsub/KomaBubbles.json\nsub2/KomaBubbles.json\n"
+fake_unzip["'unzip' '-qqp' '/books/vol1.cbz' 'sub/KomaBubbles.json' 2>/dev/null"] = "OK_EMB"
 loaded = Loader.loadForFile("/books/vol1.cbz", 2)
 assert(loaded and loaded.source == "embedded" and loaded.total_bubbles == 1)
 io.open = orig_open
@@ -510,6 +514,14 @@ def test_bubble_overlay_safety_invariants():
     )
     assert "self.cached_bb:free()" in code
     assert "function BubbleOverlay:clearCache()" in raw
+    # bubbleToNativeRect returns Geom:new{ ... }
+    native_m = re.search(r"local function bubbleToNativeRect\([^)]*\)(.*?)\nend", raw, re.DOTALL)
+    assert native_m is not None
+    assert "return Geom:new{" in native_m.group(1)
+    # cache_key includes rot and formatted gamma, and cached_key is only set when cached_bb ~= nil
+    assert 'string.format(\n        "%d:%d:%d:%d:%.2f:%dx%d:%s",' in raw
+    assert "if self.cached_bb ~= nil then" in raw
+    assert "self.cached_key = nil" in raw
 
     # Geometry, dirty tracking, DPI-independent zoom & clamped dither blit
     assert "self.last_popup_rect = Geom:new" in raw
@@ -643,15 +655,17 @@ def test_main_lua_lifecycle_and_safety_invariants():
     )
     assert "self._saved_view = nil" in restore_body
 
-    # Navigation wrapper: pass multi-page jumps straight through, unconditionally clear _pending_nav_dir
+    # Navigation wrapper: pass multi-page jumps straight through, pcall orig & unconditionally clear _pending_nav_dir
     reader_ready_body = raw[raw.index("function KomaBubbles:onReaderReady()") :]
     assert "diff ~= 1 and diff ~= -1" in reader_ready_body
     idx_pending_set = reader_ready_body.index("plugin._pending_nav_dir = dir")
     idx_orig_call = reader_ready_body.index(
-        "plugin._orig_onGotoViewRel(paging, diff)", idx_pending_set
+        "local ok, res = pcall(plugin._orig_onGotoViewRel, paging, diff)", idx_pending_set
     )
-    after_orig = reader_ready_body[idx_orig_call : idx_orig_call + 120]
+    after_orig = reader_ready_body[idx_orig_call : idx_orig_call + 160]
     assert "plugin._pending_nav_dir = nil" in after_orig
+    assert "if not ok then" in after_orig
+    assert "error(res)" in after_orig
     assert "BubbleLayout.resolvePageBoundary(" in raw
 
     # Post-paint UI refresh (NEVER "partial")

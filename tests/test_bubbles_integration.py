@@ -79,15 +79,31 @@ def _make_chapter_folder(folder: Path, n_pages: int = 3) -> None:
 
 
 def test_lazy_imports_do_not_load_heavy_ai_packages():
-    for mod in (
-        "torch",
-        "torchvision",
-        "transformers",
-        "ultralytics",
-        "huggingface_hub",
-        "safetensors",
-    ):
-        assert mod not in sys.modules, f"{mod} should not be imported eagerly"
+    import os
+
+    src_dir = str(Path(__file__).resolve().parents[1] / "src")
+    env = os.environ.copy()
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{existing_pp}" if existing_pp else src_dir
+    script = (
+        "import sys\n"
+        "import komahub.main\n"
+        "import komahub.cli\n"
+        "import komahub.services.bubbles\n"
+        "import komahub.services.bubbles_core\n"
+        "import komahub.services.cbz_loader\n"
+        "heavy = ('torch', 'torchvision', 'transformers', 'ultralytics', 'huggingface_hub', 'safetensors')\n"
+        "loaded = [m for m in heavy if m in sys.modules]\n"
+        "assert not loaded, f'Heavy AI packages imported eagerly: {loaded}'\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
 
 
 def test_status_reports_gracefully_without_crashing(tmp_path: Path):
@@ -324,9 +340,18 @@ def test_detect_page_bubbles_orders_rtl_and_acquires_gpu_lock():
         panels=[(0.0, 0.0, 1.0, 1.0)],
     )
     page = detect_page_bubbles(img, backend=backend, direction="rtl", conf_threshold=0.35)
+    assert page["w"] == 400
+    assert page["h"] == 600
+    assert page["spread"] is False
     assert page["edited"] is False
     assert len(page["bubbles"]) == 2
     assert page["bubbles"][0]["x"] > page["bubbles"][1]["x"]
+
+    spread_img = Image.new("RGB", (800, 600), (255, 255, 255))
+    spread_page = detect_page_bubbles(spread_img, backend=backend, direction="rtl", conf_threshold=0.35)
+    assert spread_page["w"] == 800
+    assert spread_page["h"] == 600
+    assert spread_page["spread"] is True
 
     # Confirm GPU_LOCK blocks a worker thread during detect_page_bubbles
     entered = threading.Event()
@@ -747,10 +772,16 @@ def test_converter_embeds_reprojected_bubbles_with_cover_blank_and_multipart_spl
     with zipfile.ZipFile(exp1["file_path"], "r") as zf1:
         assert "KomaBubbles.json" in zf1.namelist()
         b1 = json.loads(zf1.read("KomaBubbles.json").decode("utf-8"))
-        part1_img_count = sum(1 for n in zf1.namelist() if n.endswith((".webp", ".png", ".jpg")))
+        part1_imgs = sorted(n for n in zf1.namelist() if n.endswith((".webp", ".png", ".jpg")))
+        part1_img_count = len(part1_imgs)
+        with Image.open(io.BytesIO(zf1.read(part1_imgs[1]))) as p2_img:
+            p2_w, p2_h = p2_img.size
     assert b1["source_pages"] == part1_img_count
     assert "1" not in b1["pages"] or not b1["pages"]["1"]["bubbles"]
     assert b1["pages"]["2"]["edited"] is True
+    assert b1["pages"]["2"]["w"] == p2_w
+    assert b1["pages"]["2"]["h"] == p2_h
+    assert b1["pages"]["2"]["spread"] is ((p2_w / max(1, p2_h)) >= 1.25)
     proj_box = b1["pages"]["2"]["bubbles"][0]
     assert proj_box["kind"] == "manual"
     # Auto-crop trims the white border, so normalized box width grows significantly from 0.20
@@ -994,7 +1025,13 @@ def test_opds_embeds_existing_bubbles_and_invalidates_on_edit_and_delete(
         with zipfile.ZipFile(io.BytesIO(r_pre1.content), "r") as zf:
             assert "KomaBubbles.json" in zf.namelist()
             pre1_b = json.loads(zf.read("KomaBubbles.json").decode("utf-8"))
+            pre1_imgs = sorted(n for n in zf.namelist() if n.endswith((".webp", ".png", ".jpg")))
+            with Image.open(io.BytesIO(zf.read(pre1_imgs[0]))) as pre_p1_img:
+                pre_p1_w, pre_p1_h = pre_p1_img.size
         assert pre1_b["pages"]["1"]["edited"] is True
+        assert pre1_b["pages"]["1"]["w"] == pre_p1_w
+        assert pre1_b["pages"]["1"]["h"] == pre_p1_h
+        assert pre1_b["pages"]["1"]["spread"] is ((pre_p1_w / max(1, pre_p1_h)) >= 1.25)
         assert pre1_b["pages"]["1"]["bubbles"][0]["w"] > 0.25
 
         stamp_path = cfg.opds_cache_dir / "koreader" / f"ch_{cid}.cbz.stamp.json"
@@ -1002,12 +1039,24 @@ def test_opds_embeds_existing_bubbles_and_invalidates_on_edit_and_delete(
         stamp_data = json.loads(stamp_path.read_text(encoding="utf-8"))
         assert set(stamp_data.keys()) >= {
             "preset_hash",
+            "reading_direction",
             "image_count",
             "max_img_mtime_ns",
             "bubbles_exists",
             "bubbles_mtime_ns",
             "bubbles_size",
         }
+        assert stamp_data["reading_direction"] == "rtl"
+
+        # Flipping reading_direction invalidates OPDS cache
+        db.update_series(int(chapter["series_id"]), reading_direction="ltr")
+        r_pre_ltr = client.get(f"/opds/preset/koreader/download/chapter/{cid}")
+        assert r_pre_ltr.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(r_pre_ltr.content), "r") as zf:
+            pre_ltr_b = json.loads(zf.read("KomaBubbles.json").decode("utf-8"))
+        assert pre_ltr_b["direction"] == "ltr"
+        assert json.loads(stamp_path.read_text(encoding="utf-8"))["reading_direction"] == "ltr"
+        db.update_series(int(chapter["series_id"]), reading_direction="rtl")
 
         # Edit bubbles.json (even rapidly within the same filesystem tick) -> cache invalidated
         save_bubble_map_atomic(
@@ -1738,6 +1787,231 @@ def test_web_ui_bubbles_assets_and_dom_ids(tmp_path: Path):
             "btn-bubble-save",
         ):
             assert dom_id in html_ids
+
+        # Regression checks for Findings 1 & 2 in app.js
+        app_js = client.get("/static/app.js").text
+        apply_m = re.search(r"function applyPreferences\(prefs\)\s*\{(.*?)\n\}", app_js, re.DOTALL)
+        assert apply_m is not None
+        assert "#pref-bubble-confidence" in apply_m.group(1)
+        assert "#pref-bubble-free-text" in apply_m.group(1)
+        assert "state.watchGenerateBubbles" in app_js
+        assert "watchBubEl.disabled" in app_js
+        assert "state.watchGenerateBubblesDirty" in app_js
+
+
+def test_scan_cbz_rescan_unedited_preserves_embedded_edited_pages(tmp_path: Path):
+    import json
+
+    from komahub.services.cbz_loader import write_embedded_bubbles_json_atomic
+
+    cbz = tmp_path / "exported.cbz"
+    _make_cbz(cbz, 2)
+    embedded_payload = {
+        "schema_version": 1,
+        "engine": "manual-editor",
+        "direction": "rtl",
+        "source_pages": 2,
+        "manually_edited": True,
+        "updated_at": "2026-12-25T00:00:00+00:00",
+        "pages": {
+            "1": {
+                "w": 400,
+                "h": 600,
+                "spread": False,
+                "edited": True,
+                "bubbles": [{"x": 0.25, "y": 0.25, "w": 0.2, "h": 0.2, "kind": "manual", "conf": 1.0}],
+            },
+            "2": {
+                "w": 400,
+                "h": 600,
+                "spread": False,
+                "edited": False,
+                "bubbles": [],
+            },
+        },
+    }
+    write_embedded_bubbles_json_atomic(cbz, embedded_payload)
+    sidecar = sidecar_path_for_cbz(cbz)
+    assert not sidecar.exists()
+
+    backend = _FakeBackend()
+    res = scan_cbz_file(cbz, backend=backend, scan_mode="rescan_unedited")
+    assert res["scanned_pages"] == 1
+    assert backend.calls == 1
+    loaded = load_bubble_map(sidecar, expected_pages=2)
+    assert loaded is not None
+    assert loaded["manually_edited"] is True
+    assert loaded["pages"]["1"]["edited"] is True
+    assert loaded["pages"]["1"]["bubbles"][0]["kind"] == "manual"
+    assert loaded["pages"]["2"]["edited"] is False
+    assert loaded["pages"]["2"]["w"] == 400
+    assert loaded["pages"]["2"]["h"] == 600
+
+    # Corrupt sidecar also falls back to embedded KomaBubbles.json under rescan_unedited
+    sidecar.write_text("{corrupt json", encoding="utf-8")
+    backend2 = _FakeBackend()
+    res2 = scan_cbz_file(cbz, backend=backend2, scan_mode="rescan_unedited")
+    assert res2["scanned_pages"] == 1
+    assert backend2.calls == 1
+    reloaded = load_bubble_map(sidecar, expected_pages=2)
+    assert reloaded is not None
+    assert reloaded["pages"]["1"]["edited"] is True
+    assert reloaded["pages"]["1"]["bubbles"][0]["kind"] == "manual"
+    # Embedded archive content stayed untouched
+    with zipfile.ZipFile(cbz, "r") as zf:
+        emb_after = json.loads(zf.read("KomaBubbles.json").decode("utf-8"))
+    assert emb_after["pages"]["1"]["bubbles"][0]["kind"] == "manual"
+
+
+def test_concurrent_put_bubble_updates_preserve_all_pages_and_leave_no_tmp(tmp_path: Path):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.testclient import TestClient
+
+    from komahub.main import create_app
+    from komahub.models import ConvertRequest, OutputFormat
+    from komahub.services.converter import convert_and_export, koreader_partial_md5
+    from komahub.services.importer import import_local_path
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        db = app.state.db
+        src_dir = tmp_path / "ConcManga" / "Cap 01"
+        src_dir.mkdir(parents=True)
+        _make_chapter_folder(src_dir, 4)
+        imported = import_local_path(cfg, db, str(src_dir.parent), series_title="ConcManga")
+        sid = int(imported["series"]["id"])
+        cid = int(imported["chapters"][0]["id"])
+        chap_folder = Path(imported["chapters"][0]["folder_path"])
+
+        def put_chap(page_num: int):
+            return client.put(
+                f"/api/bubbles/chapter/{cid}/page/{page_num}",
+                json={
+                    "bubbles": [
+                        {"x": 0.1 * page_num, "y": 0.1, "w": 0.15, "h": 0.15, "kind": "manual", "conf": 1.0}
+                    ],
+                    "edited": True,
+                },
+            )
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            resps = list(pool.map(put_chap, [1, 2, 3, 4]))
+        assert all(r.status_code == 200 for r in resps)
+        chap_bmap = load_bubble_map(chap_folder / "bubbles.json", expected_pages=4)
+        assert chap_bmap is not None
+        assert set(chap_bmap["pages"].keys()) == {"1", "2", "3", "4"}
+        assert not list(chap_folder.glob("*.tmp"))
+
+        exp = convert_and_export(
+            cfg,
+            db,
+            ConvertRequest(series_id=sid, chapter_ids=[cid], output_format=OutputFormat.CBZ),
+        )
+        exp_id = int(exp["id"])
+        exp_path = Path(exp["file_path"])
+
+        def put_export(page_num: int):
+            return client.put(
+                "/api/bubbles/cbz/page",
+                params={"export_id": exp_id, "page": page_num},
+                json={
+                    "bubbles": [
+                        {"x": 0.1 * page_num, "y": 0.2, "w": 0.15, "h": 0.15, "kind": "manual", "conf": 1.0}
+                    ],
+                    "edited": True,
+                },
+            )
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            exp_resps = list(pool.map(put_export, [1, 2, 3, 4]))
+        assert all(r.status_code == 200 for r in exp_resps)
+        with zipfile.ZipFile(exp_path, "r") as zf:
+            emb = json.loads(zf.read("KomaBubbles.json").decode("utf-8"))
+        assert set(emb["pages"].keys()) == {"1", "2", "3", "4"}
+        refreshed = db.get_export(exp_id)
+        assert refreshed is not None
+        assert refreshed["file_size"] == exp_path.stat().st_size
+        assert refreshed["kosync_hash"] == koreader_partial_md5(exp_path)
+        assert not list(exp_path.parent.glob("*.tmp"))
+
+
+def test_confidence_bounds_and_final_cancel_guard_in_bubble_jobs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from pydantic import ValidationError
+
+    from komahub.db import Database
+    from komahub.models import BubbleDetectPageRequest, BubbleScanRequest
+    from komahub.services import jobs as jobs_mod
+    from komahub.services.importer import import_local_path
+    from komahub.services.jobs import JobManager
+
+    for bad_conf in (0.04, 0.96):
+        with pytest.raises(ValidationError):
+            BubbleScanRequest(confidence=bad_conf)
+        with pytest.raises(ValidationError):
+            BubbleDetectPageRequest(page=1, confidence=bad_conf)
+
+    cfg = Settings(project_root=tmp_path, data_dir=tmp_path / "data", plugins_dir=tmp_path / "plugins")
+    cfg.ensure_directories()
+    db = Database(cfg.db_path)
+    jobs = JobManager(cfg, db, max_workers=1)
+
+    # Trigger cancellation right before completion (after underlying helper returns)
+    def _cancel_running_job() -> None:
+        with jobs._lock:
+            for jid, job in jobs._jobs.items():
+                if job.status == "running":
+                    jobs._cancel_flags[jid].set()
+
+    def cancel_after_download(settings, progress_cb=None):
+        _cancel_running_job()
+        return {"models_ready": True}
+
+    monkeypatch.setattr(jobs_mod, "download_bubble_models", cancel_after_download)
+    dl_job = jobs.submit_bubble_model_download()
+
+    src_dir = tmp_path / "CancelCh" / "Cap 01"
+    src_dir.mkdir(parents=True)
+    _make_chapter_folder(src_dir, 1)
+    imported = import_local_path(cfg, db, str(src_dir.parent), series_title="CancelCh")
+    chap = imported["chapters"][0]
+
+    def cancel_after_scan_chapter(*args, **kwargs):
+        _cancel_running_job()
+        return {"skipped": False, "scanned_pages": 1, "source_pages": 1}
+
+    monkeypatch.setattr(jobs_mod, "scan_chapter_bubbles", cancel_after_scan_chapter)
+    ch_job = jobs.submit_bubble_scan_chapter(
+        int(chap["id"]),
+        BubbleScanRequest(scan_mode="force"),
+        backend=_FakeBackend(),
+    )
+
+    cbz_path = tmp_path / "cancel_final.cbz"
+    _make_cbz(cbz_path, n_pages=1)
+
+    def cancel_after_scan_cbz(*args, **kwargs):
+        _cancel_running_job()
+        return {"scanned_files": 1, "skipped_files": 0}
+
+    monkeypatch.setattr(jobs_mod, "scan_cbz_path", cancel_after_scan_cbz)
+    cbz_job = jobs.submit_bubble_scan_cbz(
+        cbz_path,
+        BubbleScanRequest(scan_mode="force"),
+        backend=_FakeBackend(),
+    )
+
+    jobs._executor.shutdown(wait=True)
+    for jid in (dl_job.id, ch_job.id, cbz_job.id):
+        final = jobs.get_job(jid)
+        assert final is not None
+        assert final.status == "cancelled"
+
 
 
 

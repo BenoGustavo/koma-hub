@@ -6,6 +6,7 @@ import os
 import posixpath
 import re
 import shutil
+import tempfile
 import zipfile
 import zlib
 from pathlib import Path
@@ -150,10 +151,17 @@ def read_embedded_bubbles_json(cbz_path: Path) -> dict[str, Any] | None:
 def write_embedded_bubbles_json_atomic(cbz_path: Path, payload: dict[str, Any]) -> None:
     """Atomically write root KomaBubbles.json into a CBZ while streaming all other entries untouched."""
     target_path = Path(cbz_path)
-    tmp_path = target_path.with_name(f"{target_path.name}.tmp")
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    tmp_path: Path | None = None
 
     try:
+        with tempfile.NamedTemporaryFile(
+            dir=target_path.parent,
+            prefix=f".{target_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
         with zipfile.ZipFile(target_path, "r") as src, zipfile.ZipFile(tmp_path, "w") as dst:
             for item in src.infolist():
                 norm = _normalize_entry_name(item.filename)
@@ -178,10 +186,10 @@ def write_embedded_bubbles_json_atomic(cbz_path: Path, payload: dict[str, Any]) 
 
         os.replace(tmp_path, target_path)
     except (zipfile.BadZipFile, RuntimeError, zlib.error) as exc:
-        if tmp_path.exists():
+        if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
         raise ValueError(f"Invalid CBZ archive '{target_path}': {exc}") from exc
     except BaseException:
-        if tmp_path.exists():
+        if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
         raise

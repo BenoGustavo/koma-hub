@@ -637,6 +637,9 @@ def convert_and_export(
                         projected = transform_bubbles_for_page(ex_page.get("bubbles", []), meta)
                         if projected is not None:
                             bubbles_page = dict(ex_page)
+                            bubbles_page["w"] = pil_img.width
+                            bubbles_page["h"] = pil_img.height
+                            bubbles_page["spread"] = (pil_img.width / max(1, pil_img.height)) >= 1.25
                             bubbles_page["bubbles"] = projected
                             bubbles_page["edited"] = bool(ex_page.get("edited", False))
                     if bubbles_page is None and effective_generate_bubbles:

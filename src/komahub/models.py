@@ -868,7 +868,7 @@ class BubblePageUpdate(BaseModel):
 class BubbleScanRequest(BaseModel):
     scan_mode: Literal["missing_only", "rescan_unedited", "force"] | None = None
     direction: Literal["rtl", "ltr"] = "rtl"
-    confidence: float = 0.35
+    confidence: float = Field(default=0.35, ge=0.05, le=0.95)
     include_free_text: bool = False
     path: str | None = None
 
@@ -879,7 +879,7 @@ class BubbleDetectPageRequest(BaseModel):
     export_id: int | None = None
     page: int = Field(ge=1)
     direction: Literal["rtl", "ltr"] = "rtl"
-    confidence: float = 0.35
+    confidence: float = Field(default=0.35, ge=0.05, le=0.95)
     include_free_text: bool = False
 
 

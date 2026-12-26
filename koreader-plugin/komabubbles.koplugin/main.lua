@@ -339,8 +339,11 @@ function KomaBubbles:onReaderReady()
             local prev_page = paging.current_page
             local fallback_idx = plugin.bubble_idx
             plugin._pending_nav_dir = dir
-            local res = plugin._orig_onGotoViewRel(paging, diff)
+            local ok, res = pcall(plugin._orig_onGotoViewRel, paging, diff)
             plugin._pending_nav_dir = nil
+            if not ok then
+                error(res)
+            end
             local new_page = paging.current_page
             plugin:_syncPageBoundary(new_page, prev_page, dir, fallback_idx)
             return res

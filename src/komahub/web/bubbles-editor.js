@@ -67,7 +67,8 @@
 
   function getBubbleConfidencePref() {
     const input = document.getElementById("pref-bubble-confidence");
-    const val = input ? Number(input.value) : 0.35;
+    const raw = input ? String(input.value).trim() : "";
+    const val = raw === "" ? 0.35 : Number(raw);
     if (!Number.isFinite(val)) return 0.35;
     return clamp(val, 0.05, 0.95);
   }

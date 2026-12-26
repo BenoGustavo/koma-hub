@@ -4,6 +4,7 @@ import copy
 import json
 import math
 import os
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -165,16 +166,24 @@ def load_bubble_map(
 
 
 def save_bubble_map_atomic(path: Path, data: dict[str, Any]) -> None:
-    """Atomically write a bubble map JSON file using a sibling temporary file."""
+    """Atomically write a bubble map JSON file using a unique sibling temporary file."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.with_name(f"{target.name}.tmp")
     encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    tmp_path: Path | None = None
     try:
-        tmp_path.write_bytes(encoded)
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(encoded)
         os.replace(tmp_path, target)
     except BaseException:
-        if tmp_path.exists():
+        if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
         raise
 

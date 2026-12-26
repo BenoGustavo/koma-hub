@@ -50,7 +50,7 @@ local function bubbleToNativeRect(bubble, page_dim)
     if ny + nh > ph then
         nh = math.max(1, ph - ny)
     end
-    return {
+    return Geom:new{
         x = nx,
         y = ny,
         w = nw,
@@ -95,11 +95,15 @@ function BubbleOverlay:clearCache()
 end
 
 function BubbleOverlay:_ensureCropBitmap(document, pageno, active_idx, active_native_rect, zoom, screen_w, screen_h, popup_size)
+    local rot = self.view.state.rotation or 0
+    local gamma = self.view.state.gamma or 1.0
     local cache_key = string.format(
-        "%d:%d:%d:%dx%d:%s",
+        "%d:%d:%d:%d:%.2f:%dx%d:%s",
         pageno,
         active_idx,
         Screen:getRotationMode(),
+        rot,
+        gamma,
         screen_w,
         screen_h,
         tostring(popup_size or "medium")
@@ -113,7 +117,6 @@ function BubbleOverlay:_ensureCropBitmap(document, pageno, active_idx, active_na
         self.cached_bb = nil
     end
 
-    local rot = self.view.state.rotation or 0
     local rect = Geom:new{
         x = active_native_rect.x,
         y = active_native_rect.y,
@@ -140,11 +143,15 @@ function BubbleOverlay:_ensureCropBitmap(document, pageno, active_idx, active_na
         rect,
         zoom,
         rot,
-        self.view.state.gamma or 1.0,
+        gamma,
         true
     )
     self.cached_bb = tile and tile.bb and tile.bb:copy() or nil
-    self.cached_key = cache_key
+    if self.cached_bb ~= nil then
+        self.cached_key = cache_key
+    else
+        self.cached_key = nil
+    end
     return self.cached_bb
 end
 
