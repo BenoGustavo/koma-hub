@@ -486,7 +486,7 @@ assert(loaded and loaded.source == "sdr" and loaded.total_bubbles == 1)
 
 -- Tier 3 (.cbz embedded) subfolder fallback selects first non-__MACOSX entry without concatenating
 fake_files["/sidecar/vol1.sdr/bubbles.json"] = nil
-fake_unzip["'unzip' '-Z1' '/books/vol1.cbz' 2>/dev/null"] = "__MACOSX/KomaBubbles.json\nsub/KomaBubbles.json\nsub2/KomaBubbles.json\n"
+fake_unzip["'unzip' '-Z1' '/books/vol1.cbz' 2>/dev/null"] = "__MACOSX/KomaBubbles.json\\nsub/KomaBubbles.json\\nsub2/KomaBubbles.json\\n"
 fake_unzip["'unzip' '-qqp' '/books/vol1.cbz' 'sub/KomaBubbles.json' 2>/dev/null"] = "OK_EMB"
 loaded = Loader.loadForFile("/books/vol1.cbz", 2)
 assert(loaded and loaded.source == "embedded" and loaded.total_bubbles == 1)
