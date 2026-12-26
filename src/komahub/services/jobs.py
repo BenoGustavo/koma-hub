@@ -8,8 +8,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-import httpx
-
 from komahub.config import Settings
 from komahub.connectors.registry import ConnectorRegistry
 from komahub.db import Database
@@ -30,13 +28,8 @@ from komahub.services.bubbles import (
     scan_chapter_bubbles,
 )
 from komahub.services.converter import convert_and_export
-from komahub.services.imaging import make_cover_thumbnail
-from komahub.services.importer import (
-    ImportCancelledError,
-    import_archive_file,
-    import_image_bytes_as_chapter,
-    import_local_path,
-)
+from komahub.services.importer import ImportCancelledError, import_local_path
+from komahub.services.monitor import import_connector_chapters
 
 
 def _utc_now() -> str:
@@ -332,115 +325,29 @@ class JobManager:
             if cancel_ev.is_set():
                 return
             self._update_job(job.id, status="running", message=f"Iniciando download de {total_ch} capítulo(s)...")
-            final_series: dict[str, Any] | None = None
-            imported_count = 0
-            source_label = f"plugin:{conn.manifest.id}"
 
-            async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
-                for idx, ch_item in enumerate(payload.chapters, start=1):
-                    if cancel_ev.is_set():
-                        raise JobCancelledError()
-                    self._update_job(
-                        job.id,
-                        current_step=idx - 1,
-                        total_steps=total_ch,
-                        progress=round(((idx - 1) / max(1, total_ch)) * 96.0, 1),
-                        message=f"Baixando Cap. {ch_item.number} ({idx}/{total_ch})...",
-                    )
-                    # Up to 2 automatic retries on transient HTTP/network errors
-                    last_exc: Exception | None = None
-                    dl = None
-                    for attempt in range(3):
-                        try:
-                            dl = await conn.fetch_chapter(payload.work_id, ch_item.chapter_id)
-                            last_exc = None
-                            break
-                        except Exception as exc:
-                            last_exc = exc
-                            if attempt < 2:
-                                await asyncio.sleep(0.5 * (attempt + 1))
-                    if last_exc is not None or dl is None:
-                        raise last_exc or RuntimeError(f"Falha ao obter capítulo {ch_item.number}")
+            def on_progress(done: int, total: int, msg: str) -> None:
+                self._update_job(
+                    job.id,
+                    current_step=done,
+                    total_steps=total,
+                    progress=round((done / max(1, total)) * 96.0, 1),
+                    message=msg,
+                )
 
-                    target_series_id = payload.series_id or (int(final_series["id"]) if final_series else None)
-                    if dl.archive_bytes or dl.archive_url:
-                        raw_bytes = dl.archive_bytes
-                        if raw_bytes is None and dl.archive_url:
-                            r = await client.get(dl.archive_url, headers=dl.archive_headers)
-                            r.raise_for_status()
-                            raw_bytes = r.content
-                        suffix = Path(dl.archive_filename).suffix.lower() or ".cbz"
-                        tmp_arch = self.settings.tmp_dir / f"job_{job.id}_{idx}{suffix}"
-                        tmp_arch.write_bytes(raw_bytes or b"")
-                        try:
-                            ser, _ = import_archive_file(
-                                self.settings,
-                                self.db,
-                                tmp_arch,
-                                series_id=target_series_id,
-                                series_title=payload.work_title,
-                                chapter_number=ch_item.number,
-                                chapter_title=ch_item.title,
-                                volume=ch_item.volume,
-                                source_name=source_label,
-                                language=payload.language,
-                            )
-                        finally:
-                            tmp_arch.unlink(missing_ok=True)
-                    elif dl.pages:
-                        images_payload: list[tuple[str, bytes]] = []
-                        for page in dl.pages:
-                            if cancel_ev.is_set():
-                                raise JobCancelledError()
-                            if page.data is not None:
-                                images_payload.append((page.filename, page.data))
-                            elif page.local_path is not None and page.local_path.exists():
-                                images_payload.append((page.filename, page.local_path.read_bytes()))
-                            elif page.url:
-                                r = await client.get(page.url, headers=page.headers)
-                                r.raise_for_status()
-                                images_payload.append((page.filename, r.content))
-                        ser, _ = import_image_bytes_as_chapter(
-                            self.settings,
-                            self.db,
-                            images=images_payload,
-                            series_id=target_series_id,
-                            series_title=payload.work_title,
-                            chapter_number=ch_item.number,
-                            chapter_title=ch_item.title,
-                            volume=ch_item.volume,
-                            source_name=source_label,
-                            author=payload.author,
-                            description=payload.description,
-                            language=payload.language,
-                        )
-                    else:
-                        raise ValueError(f"Conector não retornou conteúdo para Cap. {ch_item.number}.")
+            try:
+                res = await import_connector_chapters(
+                    self.settings,
+                    self.db,
+                    conn,
+                    payload,
+                    progress_cb=on_progress,
+                    cancel_cb=cancel_ev.is_set,
+                )
+            except ImportCancelledError as exc:
+                raise JobCancelledError() from exc
 
-                    final_series = ser
-                    imported_count += 1
-
-                if final_series:
-                    updates: dict[str, Any] = {}
-                    if payload.author and not final_series.get("author"):
-                        updates["author"] = payload.author
-                    if payload.description and not final_series.get("description"):
-                        updates["description"] = payload.description
-                    if payload.cover_url and not final_series.get("has_cover"):
-                        try:
-                            r = await client.get(payload.cover_url)
-                            if r.status_code == 200:
-                                tmp_c = self.settings.tmp_dir / f"job_cover_{final_series['id']}.img"
-                                tmp_c.write_bytes(r.content)
-                                dest = self.settings.covers_dir / f"series_{final_series['id']}.jpg"
-                                make_cover_thumbnail(tmp_c, dest)
-                                tmp_c.unlink(missing_ok=True)
-                                updates["cover_path"] = str(dest)
-                        except Exception:
-                            pass
-                    if updates:
-                        self.db.update_series(int(final_series["id"]), **updates)
-
+            imported_count = len(res.get("chapters") or [])
             self._update_job(
                 job.id,
                 status="completed",
